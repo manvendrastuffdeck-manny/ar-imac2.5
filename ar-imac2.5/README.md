@@ -208,7 +208,7 @@ guard let base = try? Data(contentsOf: baseURL) else { throw TryOnError.noScan }
 // catalogue photos as data URIs, the same data the roles loop already loads
 let product = MuseTryOn.Product(
     eyewear: info.eyewear, lens: info.lens, temple: info.temple, templeMM: info.templeMM,
-    frameWidthMM: info.frameWidthMM, sunglasses: info.sunglasses, lensFromPhoto: TryOnConfig.lensFromPhoto,
+    frameWidthMM: info.frameWidthMM, sunglasses: info.sunglasses, lensFromPhoto: false,
     frontImage: frontURI, threeQuarterImage: threeQuarterURI, templeImage: templeURI)
 let out = try await TryOnImages.museTryOn(step: .init(pose), base: base, product: product, pose: pose, pid: pid)
 requestIDs.append(contentsOf: out.requestIDs)
@@ -216,6 +216,7 @@ png = out.imageData
 ```
 
 - Keep the temple gate: no temple photo, no call.
+- Keep `lensFromPhoto: false`. That is the wording our test bench used for every result above, so the app sends the same prompt. Do not pass `TryOnConfig.lensFromPhoto` here.
 - Store `out.prompt` as the manifest entry's prompt, and the roles as the base photo's role followed by the product roles.
 - The QC step, the retry loop, the cache file and the manifest stay as they are. A retry costs two more calls.
 - Optional: write `out.step1Data` next to the picture as `<pose>_step1.jpg`. It shows which step caused a change.

@@ -33,8 +33,8 @@ public enum MuseTryOn {
         public var templeMM: String
         public var frameWidthMM: String
         public var sunglasses: Bool
-        /// Sunglasses only: copy the lenses from the catalogue photos and do not name their colour. Pass
-        /// `TryOnConfig.lensFromPhoto` (the catalogue's lens-colour word is sometimes wrong).
+        /// Sunglasses only: copy the lenses from the catalogue photos and do not name their colour. Leave it false:
+        /// false is the wording every tested result used. True is untested (for a wrong catalogue lens-colour word).
         public var lensFromPhoto: Bool
         /// Catalogue photos as data URLs or https URLs. Front and temple are required.
         public var frontImage: String
