@@ -65,7 +65,7 @@ public struct TryOnLibraryView: View {
     private func card(_ e: TryOnLibraryEntry) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             TryOnLibraryImage(url: TryOnLibrary.shared.sheetURL(e.id), stamp: e.date, maxPixel: 700)
-                .aspectRatio(3216.0 / 3668.0, contentMode: .fit)
+                .aspectRatio(3216.0 / 4828.0, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.quaternary, lineWidth: 1))
             Text(e.title).font(.footnote.weight(.semibold)).lineLimit(2)
@@ -118,7 +118,7 @@ struct TryOnLibrarySheetView: View {
                             if scale > 1 { scale = 1; base = 1; offset = .zero; held = .zero } else { scale = 3; base = 3 }
                         }
                     }
-                    .accessibilityLabel("Try-on sheet for \(entry.title). Your photos on top, the try-on pictures below.")
+                    .accessibilityLabel("Try-on sheet for \(entry.title). Your photos on top, then the product photos, then the try-on pictures.")
                     .accessibilityHint("Pinch or double-tap to zoom")
             }
             .background(Color.white)

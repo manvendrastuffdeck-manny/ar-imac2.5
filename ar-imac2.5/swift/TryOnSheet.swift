@@ -7,10 +7,11 @@ import ImageIO
 //
 //   header   product name, PID, model, date
 //   row 1    the photos the customer took (front, left, right)
-//   row 2    the try-on pictures made from them, in the same order
+//   row 2    the catalogue photos of the product that were sent with them (left out when none are given)
+//   row 3    the try-on pictures made from them, in the same order as row 1
 //
 // Every photo is drawn at full size (1024 px wide cells, never cropped), so the sheet can be zoomed to check the
-// skin and the temple print. The finished sheet is about 3216 x 3668 px, 2 to 4 MB as JPEG.
+// skin and the temple print. The finished sheet is about 3216 x 4828 px with the product row (3216 x 3668 without), 2 to 4 MB as JPEG.
 // Core Graphics only: no UIKit, so it runs off the main thread.
 
 public enum TryOnSheet {
@@ -36,22 +37,30 @@ public enum TryOnSheet {
         public var top: [Cell]
         public var bottomLabel: String
         public var bottom: [Cell]
+        /// The catalogue photos of the product, drawn between the two rows in square cells. Empty: no such row.
+        public var productLabel: String
+        public var product: [Cell]
 
         public init(title: String, lines: [String], topLabel: String = "YOUR PHOTOS", top: [Cell],
-                    bottomLabel: String = "TRY-ON", bottom: [Cell]) {
+                    bottomLabel: String = "TRY-ON", bottom: [Cell],
+                    productLabel: String = "PRODUCT", product: [Cell] = []) {
             self.title = title; self.lines = lines; self.topLabel = topLabel; self.top = top
             self.bottomLabel = bottomLabel; self.bottom = bottom
+            self.productLabel = productLabel; self.product = product
         }
     }
 
     /// Draws the sheet and returns it as JPEG data. Nil only when the bitmap cannot be made (out of memory).
     public static func render(_ c: Content, cellWidth: Int = 1024, cellHeight: Int = 1536, quality: Double = 0.92) -> Data? {
-        let columns = max(c.top.count, c.bottom.count, 1)
+        let columns = max(c.top.count, c.bottom.count, c.product.count, 1)
         let margin = 48, gap = 24, labelH = 72, captionH = 64
         let headerH = 96 + 52 * max(c.lines.count, 1) + 28
-        let rowH = labelH + cellHeight + captionH
+        // product photos are square, so their row is only as tall as it is wide
+        var rows: [(label: String, cells: [Cell], cellH: Int)] = [(c.topLabel, c.top, cellHeight)]
+        if !c.product.isEmpty { rows.append((c.productLabel, c.product, cellWidth)) }
+        rows.append((c.bottomLabel, c.bottom, cellHeight))
         let width = margin * 2 + columns * cellWidth + (columns - 1) * gap
-        let height = margin + headerH + rowH * 2 + margin
+        let height = margin + headerH + rows.reduce(0) { $0 + labelH + $1.cellH + captionH } + margin
 
         guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
@@ -75,7 +84,7 @@ public enum TryOnSheet {
         }
         y = margin + headerH
 
-        for (label, cells) in [(c.topLabel, c.top), (c.bottomLabel, c.bottom)] {
+        for (label, cells, cellHeight) in rows {
             text(label, in: rect(x: margin, top: y, w: width - margin * 2, h: labelH), size: 34, bold: true, color: ink, ctx: ctx)
             for i in 0..<columns {
                 let x = margin + i * (cellWidth + gap)
@@ -92,7 +101,7 @@ public enum TryOnSheet {
                 text(cell?.caption ?? "", in: rect(x: x, top: y + labelH + cellHeight, w: cellWidth, h: captionH), size: 34,
                      bold: false, color: ink, ctx: ctx)
             }
-            y += rowH
+            y += labelH + cellHeight + captionH
         }
 
         guard let image = ctx.makeImage() else { return nil }

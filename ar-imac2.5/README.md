@@ -5,9 +5,9 @@ For the **LK2.0** iOS developer and their coding agent. Updated 22 December 2026
 This push adds two things to the app:
 
 1. **Muse Image 2 as a pickable image model**, using a two-step *edit* of the customer's own photo. This is the only Muse route we ship. It keeps the face and gives the right product.
-2. **A try-on library.** Every finished try-on is kept on the phone as one sheet (the customer's photos on top, the try-on pictures below), saved to the phone's Photos, and shown behind a new **Library** button.
+2. **A try-on library.** Every finished try-on is kept on the phone as one sheet (the customer's photos on top, then the product's catalogue photos, then the try-on pictures), saved to the phone's Photos, and shown behind a new **Library** button.
 
-Nothing changes for GPT Image or MAI-Image. Their prompts, sizes, keys, cache and the default model stay as they are.
+Nothing changes for GPT Image or MAI-Image. Their prompts, sizes, keys and cache stay as they are. The default model on a fresh install becomes Muse Image 2.
 
 > **Security notice:** never commit an API key (`META_MUSE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`). Keep them in `TryOnSecrets.plist`, which git ignores.
 
@@ -25,7 +25,7 @@ Wire AR-iMac 2.5.1 into this LK2.0 iOS project by following its Part A (Muse Ima
 Rules:
 1. Add the five new files from ar-imac2.5/swift/ to LK2/Features/TryOn/. Do NOT copy anything from
    ar-imac2.5/swift/reference-do-not-copy/: those are older copies of files this app already has in newer form.
-2. Do not change TryOnPrompt, PromptPack, OpenAIClient, OpenRouterClient, StyleStore or the default image model.
+2. Do not change TryOnPrompt, PromptPack, OpenAIClient, OpenRouterClient, or StyleStore. The only default that changes is the image model (step A4).
    GPT Image and MAI must behave exactly as before. Muse is one more choice in the existing model pill.
 3. Keep the square scan photos exactly as they are. The tall scan photos in step A6 are extra files.
 4. Do not change the wording of the prompts in MuseTryOn.swift. They were tested word for word.
@@ -130,7 +130,7 @@ In `TryOnConfig.model` add `case .meta(let m): return m.rawValue`. The model id 
 
 ### A4. The model pill (`ImageModelPicker.swift`)
 
-Add Muse as a fourth choice. **Do not change `fallback`**: a fresh install starts on the same model as today.
+Add Muse as a fourth choice and make it the default: in `fallback`, the last `return .mai27` becomes `return .muse2`, and in `Settings.bundle/Root.plist` the `imageModel` `DefaultValue` becomes `Muse-2`. A phone that already has a saved choice keeps it.
 
 ```swift
 case muse2 = "Muse-2"
@@ -250,10 +250,16 @@ for p in TryOnPose.allCases {
     else if FileManager.default.fileExists(atPath: square.path) { inputs[p.rawValue] = square }
     if let f = job.state(p).file { outputs[p.rawValue] = f }
 }
+// the catalogue photos exactly as they were sent (TryOnCatalog.reference keeps them in this folder)
+var products: [String: URL] = [:]
+for v in TryOnProductInfo.View.allCases {
+    let f = TryOnFiles.root.appendingPathComponent("catalog/\(pid)_\(v.rawValue).v2.jpg")
+    if FileManager.default.fileExists(atPath: f.path) { products[v.rawValue] = f }
+}
 let (title, model, scanID, stillWorking) = (product.name, TryOnConfig.model, scan.id, job.isWorking)
 Task.detached(priority: .utility) {
     await TryOnLibrary.shared.record(pid: pid, title: title, model: model, scanID: scanID, inputs: inputs,
-                                     outputs: outputs, seconds: [pose.rawValue: entry.seconds],
+                                     outputs: outputs, products: products, seconds: [pose.rawValue: entry.seconds],
                                      saveToPhotos: !stillWorking)
 }
 ```
@@ -282,12 +288,13 @@ The screen uses plain system styling. Restyle it with the app's fonts and colour
 
 - Header: product name, PID, model, date, scan id, how many views are done.
 - Row 1, "YOUR PHOTOS": the front, left and right photos the customer took.
-- Row 2, "TRY-ON": the try-on picture for each, with the seconds it took.
-- Each cell is 1024 × 1536 and nothing is cropped. The sheet is about 3216 × 3668 px and about 2 MB, so it can be zoomed to check skin and the temple print.
+- Row 2, "PRODUCT · PID": the catalogue photos that were sent (front, three-quarter, temple side), in square cells. Left out when no product photos are passed.
+- Row 3, "TRY-ON": the try-on picture for each, with the seconds it took.
+- Photo and try-on cells are 1024 × 1536 and nothing is cropped. The sheet is about 3216 × 4828 px and about 2 MB, so it can be zoomed to check skin and the temple print.
 
 ### B5. Where it is stored, and privacy
 
-`Application Support/TryOn/library/<scan>_<pid>_<model>/` holds `sheet.jpg`, `photo_<view>.jpg`, `tryon_<view>.jpg` and `entry.json`. The folder is kept out of device backups.
+`Application Support/TryOn/library/<scan>_<pid>_<model>/` holds `sheet.jpg`, `photo_<view>.jpg`, `product_<view>.jpg`, `tryon_<view>.jpg` and `entry.json`. The folder is kept out of device backups.
 
 The library is a folder of its own, so a new scan does **not** clear it. This is on purpose for testing: results from several scans can be compared. It also means face photos stay on the phone after the scan is deleted. **This is for internal test builds.** Decide before a public release whether customers get a library, and if they do, clear it in `deleteScan`.
 
@@ -298,7 +305,7 @@ The library is a folder of its own, so a new scan does **not** clear it. This is
 Must still be true:
 
 1. With GPT Image or MAI picked, a try-on makes the same request as before (same prompt, images and size) and the same cache folders are used.
-2. The default model on a fresh install has not changed.
+2. A fresh install starts on Muse Image 2; a phone with a saved model choice keeps it.
 3. The square scan photos are byte-for-byte what they were.
 
 Muse, on a phone with a fresh scan:
@@ -325,11 +332,12 @@ Checked on a Mac, 22 December 2026:
 - `MuseTryOn`'s two prompts are identical, character for character, to the ones our test bench used for the results above.
 - A live two-step call through `MuseTryOn.make` returned a 1024 × 1536 picture in 14.7 s.
 - `TryOnLibrary.record` wrote an entry, the six pictures and a 3216 × 3668 sheet, and drew the sheet again when two more views were added.
+- The whole wiring (parts A and B, with the product row and the Muse default) was built into the app at its `main` of 22 December and run on an iPhone: one Muse try-on of three views finished, with tall scan photos, two requests per view and a sheet in the library. The product row was drawn on a Mac from that run's files (3216 × 4828 sheet); the build that has it is installed but had not made a sheet on the phone yet.
 
 Not checked:
 
-- **None of this has been built inside the LK2.0 Xcode project or run on a phone.** The patch steps were written by reading the app's code, not by compiling them.
-- Saving to Photos, the library screen and the tall scan crop on a real camera frame.
+- Saving the sheet to Photos, and the library screen's zoom, share and delete, were not checked on the phone.
+- GPT Image and MAI were not run again in the patched build.
 - Style pictures on Muse.
 
 Known limits:

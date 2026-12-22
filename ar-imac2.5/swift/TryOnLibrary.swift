@@ -87,6 +87,7 @@ public actor TryOnLibrary {
     ///
     /// - `inputs`: the customer's photos by view ("front", "left", "right").
     /// - `outputs`: the try-on pictures by view. Only finished views.
+    /// - `products`: the catalogue photos of the product that were sent, by "front", "three_quarter", "temple".
     /// - `saveToPhotos`: pass false while another view of this try-on is still being made, so Photos gets one
     ///   sheet with every view and not one sheet per view.
     @discardableResult
@@ -97,6 +98,7 @@ public actor TryOnLibrary {
         scanID: String,
         inputs: [String: URL],
         outputs: [String: URL],
+        products: [String: URL] = [:],
         seconds: [String: Double] = [:],
         saveToPhotos: Bool = true
     ) async -> TryOnLibraryEntry? {
@@ -121,8 +123,20 @@ public actor TryOnLibrary {
         }
         let views = Self.viewOrder.filter { kept[$0]?.output != nil }
         guard !views.isEmpty else { return nil }
+        let productNames = [("front", "Front"), ("three_quarter", "Three-quarter"), ("temple", "Temple side")]
+        var productCells: [TryOnSheet.Cell] = []
+        for (view, caption) in productNames {
+            var file = products[view].flatMap { copy($0, to: dir.appendingPathComponent("product_\(view).\(ext($0))")) }
+            if file == nil {   // kept from an earlier view of the same try-on
+                file = ["jpg", "jpeg", "png"].map { dir.appendingPathComponent("product_\(view).\($0)") }
+                    .first { fm.fileExists(atPath: $0.path) }
+            }
+            productCells.append(.init(caption: caption, image: file, placeholder: "No \(caption.lowercased()) photo"))
+        }
+        if !productCells.contains(where: { $0.image != nil }) { productCells = [] }
 
         let old = entry(id)
+        let seconds = (old?.seconds ?? [:]).merging(seconds) { $1 }
         let date = Date()
         let stamp = DateFormatter()
         stamp.dateFormat = "d MMM yyyy, HH:mm"
@@ -134,7 +148,8 @@ public actor TryOnLibrary {
             bottom: Self.viewOrder.map { v in
                 let s = seconds[v].map { "  ·  \(String(format: "%.1f", $0)) s" } ?? ""
                 return .init(caption: name(v) + (kept[v]?.output == nil ? "" : s), image: kept[v]?.output)
-            })
+            },
+            productLabel: "PRODUCT  ·  PID \(pid)", product: productCells)
         guard let sheet = TryOnSheet.render(content) else { return nil }
         do { try sheet.write(to: sheetURL(id), options: .atomic) } catch { return nil }
 
