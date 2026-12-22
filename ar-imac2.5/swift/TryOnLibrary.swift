@@ -87,6 +87,8 @@ public actor TryOnLibrary {
     ///
     /// - `inputs`: the customer's photos by view ("front", "left", "right").
     /// - `outputs`: the try-on pictures by view. Only finished views.
+    /// - `extras`: any other files of this try-on to keep beside the pictures, by the name to keep them under
+    ///   (the run's manifest with its prompts and checks, the scan's measurements, the in-between pictures).
     /// - `products`: the catalogue photos of the product that were sent, by "front", "three_quarter", "temple".
     /// - `saveToPhotos`: pass false while another view of this try-on is still being made, so Photos gets one
     ///   sheet with every view and not one sheet per view.
@@ -99,6 +101,7 @@ public actor TryOnLibrary {
         inputs: [String: URL],
         outputs: [String: URL],
         products: [String: URL] = [:],
+        extras: [String: URL] = [:],
         seconds: [String: Double] = [:],
         saveToPhotos: Bool = true
     ) async -> TryOnLibraryEntry? {
@@ -135,6 +138,10 @@ public actor TryOnLibrary {
         }
         if !productCells.contains(where: { $0.image != nil }) { productCells = [] }
 
+        for (name, src) in extras { _ = copy(src, to: dir.appendingPathComponent(Self.safe(name))) }
+        if let d = try? JSONSerialization.data(withJSONObject: Self.deviceInfo(), options: [.prettyPrinted, .sortedKeys]) {
+            try? d.write(to: dir.appendingPathComponent("device.json"), options: .atomic)
+        }
         let old = entry(id)
         let seconds = (old?.seconds ?? [:]).merging(seconds) { $1 }
         let date = Date()
@@ -161,6 +168,58 @@ public actor TryOnLibrary {
         write(e)
         await MainActor.run { NotificationCenter.default.post(name: Self.changed, object: nil) }
         return e
+    }
+
+    // MARK: full record (for test rounds)
+
+    /// The app build, the phone and its system, so a shared record says what made it.
+    static func deviceInfo() -> [String: String] {
+        var sys = utsname()
+        uname(&sys)
+        let machine = withUnsafeBytes(of: &sys.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
+        let info = Bundle.main.infoDictionary ?? [:]
+        return [
+            "app": (info["CFBundleIdentifier"] as? String) ?? "",
+            "version": (info["CFBundleShortVersionString"] as? String) ?? "",
+            "build": (info["CFBundleVersion"] as? String) ?? "",
+            "device": machine,
+            "system": ProcessInfo.processInfo.operatingSystemVersionString,
+        ]
+    }
+
+    /// One line per try-on view that ended, also the ones that failed, in `events.jsonl` beside the entries.
+    public func log(_ fields: [String: String]) {
+        var f = fields
+        f["time"] = ISO8601DateFormatter().string(from: Date())
+        guard let d = try? JSONSerialization.data(withJSONObject: f, options: [.sortedKeys]) else { return }
+        let file = root.appendingPathComponent("events.jsonl")
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        if let h = try? FileHandle(forWritingTo: file) {
+            defer { try? h.close() }
+            _ = try? h.seekToEnd()
+            try? h.write(contentsOf: d + Data("\n".utf8))
+        } else {
+            try? (d + Data("\n".utf8)).write(to: file, options: .atomic)
+        }
+    }
+
+    /// One zip with everything kept for an entry (pictures, sheet, prompts, checks, timings, scan measurements,
+    /// device), or for the whole library with the event log when `id` is nil. Nil when it cannot be made.
+    public func exportZip(_ id: String? = nil) -> URL? {
+        let src = id.map(folder) ?? root
+        guard FileManager.default.fileExists(atPath: src.path) else { return nil }
+        let stamp = DateFormatter()
+        stamp.dateFormat = "yyyyMMdd-HHmm"
+        let name = "LK2-tryon-\(id ?? "library")-\(stamp.string(from: Date())).zip"
+        let dst = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        try? FileManager.default.removeItem(at: dst)
+        var made = false
+        var err: NSError?
+        // reading a folder "for uploading" hands back a zip of it
+        NSFileCoordinator().coordinate(readingItemAt: src, options: [.forUploading], error: &err) { zip in
+            made = (try? FileManager.default.copyItem(at: zip, to: dst)) != nil
+        }
+        return made ? dst : nil
     }
 
     private func ext(_ url: URL) -> String { url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased() }
