@@ -1,147 +1,338 @@
-# AR-iMac 2.5: Meta Muse Image 2 for LK2.0 (handover)
+# AR-iMac 2.5.1: Muse Image 2 edit route and a try-on library for LK2.0
 
-For **Prakhar** and the **LK2.0** iOS coding agent.
+For the **LK2.0** iOS developer and their coding agent. Updated 22 December 2026.
 
-AR-iMac 2.5 builds on [`ar-imac2.4/`](../ar-imac2.4/README.md). It adds one thing to the app: **Meta Muse Image 2** (and Muse Image 1) as a third image backend, next to GPT Image 2.5/2.6 and MAI-Image 2.7 / 2.7 Flash. Everything from 2.4.1 (Vision framing check, slide aspect, generation IDs, usage log) carries forward unchanged.
+This push adds two things to the app:
 
-**Status, 18 Dec 2026: for testing in the app, not for customers.** Muse is very cheap ($0.01 a picture) and fast, but in our first runs it keeps the frame well and changes the face: skin comes out retouched and the hairline moves on side shots. MAI-Image 2.7 is still the recommended model. A full test report will follow as more runs come in.
+1. **Muse Image 2 as a pickable image model**, using a two-step *edit* of the customer's own photo. This is the only Muse route we ship. It keeps the face and gives the right product.
+2. **A try-on library.** Every finished try-on is kept on the phone as one sheet (the customer's photos on top, the try-on pictures below), saved to the phone's Photos, and shown behind a new **Library** button.
 
-> **Security notice:** never commit any API key (`META_MUSE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`). Keep them in `TryOnSecrets.plist` (untracked), the Keychain or `.env`.
+Nothing changes for GPT Image or MAI-Image. Their prompts, sizes, keys, cache and the default model stay as they are.
 
----
-
-## Choose the model: your coding agent must ask you first
-
-The same model makes all three Try On shots (front, left, right) and the Style pictures. Your coding agent asks you which one before it writes any code, then sets `TryOnConfig.backend`.
-
-| | **(A) MAI-Image 2.7**, recommended | **(B) Muse Image 2**, new, for testing | (C) MAI-Image 2.7 Flash |
-|---|---|---|---|
-| `TryOnConfig.backend` | **`.mai27`** | `.muse2` | `.mai27Flash` |
-| Key | `OPENROUTER_API_KEY` | `META_MUSE_API_KEY` | `OPENROUTER_API_KEY` |
-| Cost per picture | about $0.068 | **$0.01 flat** | about $0.021 |
-| Cost per 3-shot PID | about $0.20 | **$0.03** | about $0.06 |
-| Time per picture | 25–35 s | **8–18 s** | 20–28 s |
-| Frame (rim, temple, logo) | clean | clean in our runs | 1/12 frame errors |
-| Face kept (Real-Me, see below) | **0.77** (1 run) | 0.41–0.68 (5 runs) | not scored yet |
-| Main fault | none seen yet | retouched skin; hairline lifted or moved on side shots | harder under-eye lines |
-
-Switching later is one line: change `TryOnConfig.backend` and rebuild. The cache key includes the backend, so pictures from another model are never shown.
+> **Security notice:** never commit an API key (`META_MUSE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`). Keep them in `TryOnSecrets.plist`, which git ignores.
 
 ---
 
 ## Quick install: paste to your coding agent
 
-Paste this into Claude Code, Codex or Antigravity inside the LK2.0 iOS repo:
+Paste this into Claude Code inside the LK2.0 iOS repo:
 
 ```text
-Fetch https://github.com/manvendrastuffdeck-manny/ar-imac2.5 (branch main) and read ar-imac2.5/README.md.
-Wire AR-iMac 2.5 into this LK2.0 iOS project, following section 2 of ar-imac2.5/README.md step by step.
-If AR-iMac 2.4.1 (ar-imac2.4/README.md section 0) is not wired yet, do that first.
-0. BEFORE writing any code, STOP and ask me which model to use for all three Try On shots (front, left, right).
-   Show me the "Choose the model" table in ar-imac2.5/README.md and give me these options:
-     (A) MAI-Image 2.7 — recommended: best face and frame, about $0.068 per picture (OpenRouter key)
-     (B) Muse Image 2 — new, for testing: $0.01 per picture and 8-18 s, but the face comes out retouched (Meta key)
-     (C) MAI-Image 2.7 Flash — about $0.021 per picture, lower quality (OpenRouter key)
-   Wait for my answer. Set TryOnConfig.backend to .mai27, .muse2 or .mai27Flash. Do not pick for me.
-1. Add ar-imac2.5/swift/MuseClient.swift, and replace TryOnProvider.swift with the 2.5 copy.
-2. Add META_MUSE_API_KEY to Resources/TryOn/TryOnSecrets.plist (keep it untracked), add TryOnConfig.museKey,
-   and pass museKey: to TryOnRouter.
-3. Do not change TryOnPrompt or StylePrompt: MuseClient tags the prompt's "Image N" for Muse by itself.
-4. Bump TryOnConfig.recipe so no older picture is served. Never commit API keys.
+Fetch the ar-imac2.5 repository (branch main, the link you were sent) and read ar-imac2.5/README.md in full.
+Wire AR-iMac 2.5.1 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
+(try-on library) step by step, then run the checks in Part C.
+
+Rules:
+1. Add the five new files from ar-imac2.5/swift/ to LK2/Features/TryOn/. Do NOT copy anything from
+   ar-imac2.5/swift/reference-do-not-copy/: those are older copies of files this app already has in newer form.
+2. Do not change TryOnPrompt, PromptPack, OpenAIClient, OpenRouterClient, StyleStore or the default image model.
+   GPT Image and MAI must behave exactly as before. Muse is one more choice in the existing model pill.
+3. Keep the square scan photos exactly as they are. The tall scan photos in step A6 are extra files.
+4. Do not change the wording of the prompts in MuseTryOn.swift. They were tested word for word.
+5. Never commit API keys. Add META_MUSE_API_KEY only to the untracked TryOnSecrets.plist and to the example plist
+   as an empty value.
+6. Build for a device, then tell me what you changed file by file and what you could not check.
 ```
 
 ---
 
-## 1. What is new in the Swift files
+## What is in `swift/`
 
-| File | Change in 2.5 |
+| File | What it is |
 |---|---|
-| [`swift/MuseClient.swift`](swift/MuseClient.swift) | **New.** Meta Model API client for `muse-image-2.0` and `muse-image-1.0`: `POST https://api.meta.ai/v1/images/edits`, returns `(imageData, requestID, TryOnUsage)`. Tags images for Muse, sets the pixel size, retries once on 429/5xx. |
-| [`swift/TryOnProvider.swift`](swift/TryOnProvider.swift) | Adds `case meta(model: MuseModel)`, `.muse2` / `.muse1`, a `museKey:` parameter on `TryOnRouter`, and the Muse branch in `edit`. Call sites in `TryOnStore` / `StyleStore` do not change. |
-| [`swift/OpenAIClient.swift`](swift/OpenAIClient.swift), [`swift/OpenRouterClient.swift`](swift/OpenRouterClient.swift), [`swift/TryOnFraming.swift`](swift/TryOnFraming.swift) | Same as 2.4.1, copied so this folder is complete. |
+| [`MuseClient.swift`](swift/MuseClient.swift) | Meta Model API client, `POST https://api.meta.ai/v1/images/edits`, Muse Image 2 only. Tags images as `@ImageN`, asks for an exact pixel size, retries once on 429/5xx. |
+| [`MuseTryOn.swift`](swift/MuseTryOn.swift) | **New.** The two-step edit: both prompts, the two calls, and the 2:3 base-photo crop. |
+| [`TryOnSheet.swift`](swift/TryOnSheet.swift) | **New.** Draws the result sheet with Core Graphics. |
+| [`TryOnLibrary.swift`](swift/TryOnLibrary.swift) | **New.** Stores the sheets and pictures on the phone and saves sheets to Photos. |
+| [`TryOnLibraryView.swift`](swift/TryOnLibraryView.swift) | **New.** The library screen (SwiftUI). |
+| `reference-do-not-copy/` | Older copies of `TryOnProvider`, `OpenAIClient`, `OpenRouterClient` and `TryOnFraming` from 2.4.1. The app's own files are newer. **Do not copy these.** |
 
-All five files compile in Swift 5 and Swift 6 mode with stand-ins for the app's `TryOnConfig`, `TryOnError` and `QCReport`. **They have not been built inside the LK2.0 Xcode project.** The Muse request itself was checked live from our test bench (51 calls on 18 Dec 2026), not from the phone.
-
-### How Muse differs from MAI (handled in `MuseClient`)
-
-1. **Exact pixel size.** Muse Image 2 renders exactly the size asked for, so PP2 gets 1152 × 2048 and PP1 gets 1024 × 1280 / 1024 × 1536 with no aspect mapping. Allowed range: 262,144 to 4,608,000 pixels, sides in multiples of 16 (`MuseClient.size` rounds). Muse Image 1 keeps the aspect but picks its own resolution.
-2. **Image tags.** Muse Image 2 names inputs `@Image1`, `@Image2` … in send order, and **every `@ImageN` mention counts toward a 10-image cap**. With all mentions tagged, the full Try On prompt with 4 images failed with HTTP 400 ("prompt gives the planner 11 images"). `MuseClient.tagImages` tags only the first mention of each `Image N` and leaves the rest as plain text, so the app's prompts work unchanged. Keep the image order from `TryOnPrompt.roles`.
-3. **No retouching control.** The API has no setting for skin, beautification or edit strength. The only options are model, prompt, images, size, n, output format, `reasoning_strength` and `safety_identifier`. In our tests `reasoning_strength: low` made the face slightly worse, and five prompt variants (stricter identity lock, shorter prompt, edit-style prompt, low reasoning) all scored at or below the app's own prompt. **Prompt wording does not fix the retouching.**
-4. **Billing.** $0.01 per returned image for both models; image inputs are not billed and failed calls are not billed. `TryOnUsage.costUSD` is set to 0.01 and `requestID` holds Meta's `x-request-id`.
+The new files need `TryOnError` and `TryOnUsage`, which the app already has. They use no UIKit.
 
 ---
 
-## 2. Patch steps in LK2.0 (on top of 2.4.1)
+## Why the Muse route changed
 
-**Step 1. Files.** Add `MuseClient.swift` to the app target. Replace `TryOnProvider.swift` with the 2.5 copy.
+Until 21 December our prompt asked Muse to "create a studio portrait" from loose reference photos. The frame came out right, but the face came back retouched.
 
-**Step 2. Key.** In `Resources/TryOn/TryOnSecrets.plist` (untracked), add `META_MUSE_API_KEY`.
+Meta's Muse team advised three things: say **edit, not generate**; keep the face photo as the **preserved base**; and use the product photos only as the **reference for the eyewear**, so the model does not re-compose all inputs. The app now does that, in two requests per view:
 
-**Step 3. `Features/TryOn/TryOnTypes.swift`, `TryOnConfig`:**
+| Step | Images sent | What it changes |
+|---|---|---|
+| 1 | The customer's own photo for this view, then the catalogue photos (front, three-quarter, temple) | Adds the eyewear. Everything else in the photo stays. |
+| 2 | The step 1 picture alone | White studio backdrop and a dark grey T-shirt. Nothing else. |
+
+Two more rules make this work:
+
+- **The output size is the base photo's own size.** The model then has nothing to re-compose. So the base photo must already have the shape of the finished picture: a 2:3 head-and-shoulders crop, 1024 × 1536.
+- **One request does one job.** Asking for the eyewear, backdrop and T-shirt in a single request redrew the front face in our test.
+
+Checked on 10 products and 2 faces, 39 pictures: the face held in every picture, and there was one product defect (a far lens drawn as a wire outline on one side view). This was judged by eye on contact sheets, not scored.
+
+| | Muse Image 2, edit route |
+|---|---|
+| Cost | $0.02 a view (2 calls), $0.06 for front, left and right |
+| Time | about 15–19 s a view |
+| Picture size | 1024 × 1536 |
+
+---
+
+## Part A. Muse Image 2 edit route
+
+The app's structure this was written against is LK2 `main` at iOS v1.7 (`TryOnImages.make`, the `ImageModel` pill, `TryOnStore.run`).
+
+### A1. Files
+
+Copy `MuseClient.swift` and `MuseTryOn.swift` into `LK2/Features/TryOn/`. The Xcode project uses synchronised folders, so they join the target by being there.
+
+### A2. Key
+
+Add `META_MUSE_API_KEY` to `LK2/Resources/TryOn/TryOnSecrets.plist` (untracked) and, with an empty value, to `Config/TryOnSecrets.example.plist`.
+
+In `TryOnTypes.swift`, `TryOnConfig`:
 
 ```swift
-/// ar-imac2.5: .mai27 (recommended) · .muse2 (Meta Muse Image 2, testing) · .mai27Flash
-static let backend: TryOnImageBackend = .mai27   // the model Prakhar chose
+/// Meta Model API key for Muse Image 2 (AR-iMac 2.5.1).
+static let museKey: String = secret("META_MUSE_API_KEY")
+static var usesMuse: Bool { if case .meta = backend { return true }; return false }
+```
 
-static let museKey: String = {
-    guard let url = Bundle.main.url(forResource: "TryOnSecrets", withExtension: "plist"),
-          let d = NSDictionary(contentsOf: url),
-          let k = d["META_MUSE_API_KEY"] as? String else { return "" }
-    return k.trimmingCharacters(in: .whitespacesAndNewlines)
-}()
+Change `imageKeyPresent` so Muse checks its own key:
 
-static var router: TryOnRouter {
-    TryOnRouter(backend: backend, openAIKey: openAIKey, openRouterKey: openRouterKey, museKey: museKey)
+```swift
+static var imageKeyPresent: Bool {
+    if usesMuse { return !museKey.isEmpty }
+    return usesOpenRouter ? !openRouterKey.isEmpty : !openAIKey.isEmpty
 }
 ```
 
-- `TryOnStore.isConnected`: add `|| !TryOnConfig.museKey.isEmpty`.
-- `cacheVersion` already uses `backend.cacheTag` (2.4.1), which is `meta:muse-image-2.0` for Muse.
+In `TryOnError.noKey`, add the Muse message ("Try-on isn't connected yet. Add the Meta key to TryOnSecrets.plist and rebuild.") when `TryOnConfig.usesMuse`.
 
-**Step 4. Nothing else changes.** `TryOnStore` and `StyleStore` already call `TryOnConfig.router.edit(...)`. Do not pass `aspectRatio`; for Muse the router uses `size` or the slide size. The face read (`router.vision`) stays on OpenAI or OpenRouter, because Muse makes pictures only.
+### A3. The backend enum (`TryOnProvider.swift`, the app's own file)
 
-**Step 5. Bump the recipe** (`TryOnConfig.recipe`, for example `"ar-imac2.1.p4"` → `"ar-imac2.1.p5"`).
+Add one case to `TryOnImageBackend`, and its lines in `id` and `displayName`:
 
-**Step 6. Check on the phone:** one PP2 front and one side view on `.muse2`. Look at the hairline and the skin against the customer's own scan, not only the frame. The usage log (`tryon-usage.jsonl`) should show `backend: "meta"`, `costUSD: 0.01` and a request ID.
+```swift
+case meta(model: MuseModel)
+public static let muse2 = TryOnImageBackend.meta(model: .muse2)
+// id:          case .meta(let model): return "meta:\(model.rawValue)"
+// displayName: case .meta(let model): return "Meta (\(model.displayName))"
+```
+
+`TryOnRouter.edit` switches over the backend, so it needs a `.meta` case to compile. Muse does not go through the router:
+
+```swift
+case .meta:
+    throw TryOnError("Muse Image 2 runs through TryOnImages, not TryOnRouter.")
+```
+
+In `TryOnConfig.model` add `case .meta(let m): return m.rawValue`. The model id is part of every cache key, so Muse pictures get their own folders.
+
+### A4. The model pill (`ImageModelPicker.swift`)
+
+Add Muse as a fourth choice. **Do not change `fallback`**: a fresh install starts on the same model as today.
+
+```swift
+case muse2 = "Muse-2"
+// backend: case .muse2: return .muse2
+// title:   case .muse2: return "Muse Image 2"
+// tag:     case .muse2: return "Muse 2"
+```
+
+Add the same choice to `LK2/Resources/Settings.bundle/Root.plist` under `imageModel`: title `Muse Image 2`, value `Muse-2`.
+
+### A5. `TryOnImages.swift`
+
+Add two things.
+
+**(a) A `.meta` case in `make`.** This is the plain single call. It serves the Style tab and any side view that has no photo of its own (see A7). Use the same background-task and resend protection as the MAI case:
+
+```swift
+case .meta(let museModel):
+    let key = TryOnConfig.museKey
+    guard !key.isEmpty else { throw TryOnError.noKey }
+    let w = size?.width ?? TryOnConfig.imageWidth, h = size?.height ?? TryOnConfig.imageHeight
+    let bg = AppLife.shared.beginTask()
+    defer { AppLife.shared.endTask(bg) }
+    let out = try await MuseClient(key: key).edit(prompt: prompt, images: images, model: museModel,
+                                                  width: w, height: h, user: user, pid: pid, pose: pose)
+    await usageLog.record(out.usage)
+    return (out.imageData, out.requestID)
+```
+
+**(b) A new function for the two-step edit:**
+
+```swift
+/// Muse Image 2, two-step edit of the customer's own photo (AR-iMac 2.5.1). `base` is the photo for this view.
+@MainActor
+static func museTryOn(step: TryOnConfig.KeyStep, base: Data, product: MuseTryOn.Product, pose: TryOnPose,
+                      pid: String) async throws -> MuseTryOn.Result {
+    let key = TryOnConfig.museKey
+    guard !key.isEmpty else { throw TryOnError.noKey }
+    let bg = AppLife.shared.beginTask()
+    defer { AppLife.shared.endTask(bg) }
+    let out = try await MuseTryOn.make(client: MuseClient(key: key), base: base, product: product,
+                                       isFront: pose == .front, nearTemple: pose.nearTemple,
+                                       user: userTag(step), pid: pid, pose: pose.rawValue)
+    for u in out.usages { await usageLog.record(u) }
+    return out
+}
+```
+
+### A6. Tall scan photos (`FaceCaptureSession.swift`, `TryOnStore.swift`)
+
+The edit keeps the base photo's framing, and the app's scan photos are square head crops. A square base gives a square try-on. So the scan also saves a 2:3 crop of the same camera frame, as an extra file.
+
+1. In `FaceCaptureSession`, at **both** places that call `FacePrep.headCrop(cg, face: f.rect)`, also make `MuseTryOn.tallCrop(cg, face: f.rect)` from the same `cg` and the same face box. Keep it beside the square crop, for example in `tallCrops: [TryOnPose: CGImage]`.
+2. In `TryOnFiles`, add `static func scanPhotoTall(_ pose: TryOnPose) -> URL { scanDir.appendingPathComponent("\(pose.rawValue)_tall.jpg") }`.
+3. Give `TryOnStore.saveScan` an extra `tall: [TryOnPose: CGImage] = [:]` argument and write each one with `FacePrep.jpeg` to `scanPhotoTall(pose)`. Pass `session.tallCrops` from `FaceCaptureView`.
+
+**Do not change the square crops.** GPT Image, MAI, the capture screen and Style all use them.
+
+A scan made before this build has no tall photos. For it, use the square photo as the base: the try-on works but comes back square. Scan again to get 2:3.
+
+### A7. `TryOnStore.run`
+
+Where the picture is made today (`TryOnImages.make(step:prompt:images:pid:pose:)` inside the attempt loop), take the Muse edit route when Muse is picked **and this view has its own photo**:
+
+```swift
+let museEdit = TryOnConfig.usesMuse && scan.has(pose)      // the front view always has its photo
+```
+
+When `museEdit` is true:
+
+```swift
+let baseURL = FileManager.default.fileExists(atPath: TryOnFiles.scanPhotoTall(pose).path)
+    ? TryOnFiles.scanPhotoTall(pose) : TryOnFiles.scanPhoto(pose)
+guard let base = try? Data(contentsOf: baseURL) else { throw TryOnError.noScan }
+// catalogue photos as data URIs, the same data the roles loop already loads
+let product = MuseTryOn.Product(
+    eyewear: info.eyewear, lens: info.lens, temple: info.temple, templeMM: info.templeMM,
+    frameWidthMM: info.frameWidthMM, sunglasses: info.sunglasses, lensFromPhoto: TryOnConfig.lensFromPhoto,
+    frontImage: frontURI, threeQuarterImage: threeQuarterURI, templeImage: templeURI)
+let out = try await TryOnImages.museTryOn(step: .init(pose), base: base, product: product, pose: pose, pid: pid)
+requestIDs.append(contentsOf: out.requestIDs)
+png = out.imageData
+```
+
+- Keep the temple gate: no temple photo, no call.
+- Store `out.prompt` as the manifest entry's prompt, and the roles as the base photo's role followed by the product roles.
+- The QC step, the retry loop, the cache file and the manifest stay as they are. A retry costs two more calls.
+- Optional: write `out.step1Data` next to the picture as `<pose>_step1.jpg`. It shows which step caused a change.
+
+When `museEdit` is false (a side view from a front-only upload), leave the existing path alone. It reaches Muse through the `.meta` case in `make`. That picture is a new portrait, not an edit: turning a head cannot be an edit.
+
+In `TryOnConfig.recipe`, add `"+muse-edit2"` when `usesMuse`, so a later prompt change can retire these pictures by changing the word.
+
+### A8. Style tab
+
+Style shares the model pill. With Muse picked, Style's own calls go through the `.meta` case in `make`, with Style's prompts and sizes. That path builds and answers, but **Style has not been tested on Muse**. If its pictures are poor, hide the Muse choice in Style rather than changing Style's prompts.
 
 ---
 
-## 3. Pre-filter and post-filter (our test bench)
+## Part B. Try-on library
 
-**Pre-filter: none for Muse.** The app's prompt is sent as it is; the only change is the `@ImageN` tagging above. A Muse-specific prompt was tried (identity lock, "no retouching" wording) and scored lower in a vision-model review (GPT-6.3 Astra), so it was not adopted.
+### B1. Files
 
-**Post-filter 1, in the app: `TryOnFraming`** (from 2.4.1). It fails a picture when the face fills the slide or the top of the head is cut off. Keep it on for Muse.
+Copy `TryOnSheet.swift`, `TryOnLibrary.swift` and `TryOnLibraryView.swift` into `LK2/Features/TryOn/`.
 
-**Post-filter 2, on our test bench: the Real-Me score.** ArcFace alone was too lenient: it gave 0.67–0.72 to Muse pictures that a person rates about 0.3–0.4, because a face-recognition model is trained to ignore retouching. Real-Me compares each output with the customer's own photo at the same pose and takes the **geometric mean** of these parts, so one weak part pulls the whole score down:
+### B2. Record each finished view (`TryOnStore.run`)
 
-| Part | What it measures | 0 → 1 |
-|---|---|---|
-| identity | ArcFace (w600k_r50) cosine vs the front photo | 0.40 → 0, 0.85 → 1 |
-| skin | fine skin detail (pores, texture) relative to the face's own coarse shading, inside the face-skin mask (MediaPipe selfie_multiclass), face scaled to 400 px | output / photo, capped at 1; airbrushed copy ≈ 0.6 |
-| hair | forehead height (brows → hairline) and hair height above the hairline, as a share of face height | exp(−(forehead change − 0.015)/0.04 − (volume change − 0.015)/0.08); changes under 0.015 are detector noise |
-| shape | 8 face ratios (cheek, jaw, eyes, nose, mouth, lips, chin) from the 478 MediaPipe landmarks, front shot only | exp(−(mean ratio error − 0.02)/0.04); error under 0.02 = 1 |
-| judge (optional, paid) | a vision model asked "is this an unedited photo of this person?" (`openai/gpt-6.3-astra`, about $0.02 a picture) | 4/10 → 0, 10/10 → 1 |
+Right after the view is marked `.done`, for **every model**, not only Muse:
 
-Calibration: the customer's own photo scores 1.0, an airbrushed copy 0.87, a different person 0.15. Without the judge the score cannot see even skin tone (studio light reads as more texture than a phone photo), so for a strict check run it with the judge. The score runs on our Mac test bench today; it is **not part of the app** and does not need to be wired in. It will come with the test report.
+```swift
+let job = self.job(pid)
+var inputs: [String: URL] = [:], outputs: [String: URL] = [:]
+for p in TryOnPose.allCases {
+    let tall = TryOnFiles.scanPhotoTall(p), square = TryOnFiles.scanPhoto(p)
+    if FileManager.default.fileExists(atPath: tall.path) { inputs[p.rawValue] = tall }
+    else if FileManager.default.fileExists(atPath: square.path) { inputs[p.rawValue] = square }
+    if let f = job.state(p).file { outputs[p.rawValue] = f }
+}
+let (title, model, scanID, stillWorking) = (product.name, TryOnConfig.model, scan.id, job.isWorking)
+Task.detached(priority: .utility) {
+    await TryOnLibrary.shared.record(pid: pid, title: title, model: model, scanID: scanID, inputs: inputs,
+                                     outputs: outputs, seconds: [pose.rawValue: entry.seconds],
+                                     saveToPhotos: !stillWorking)
+}
+```
 
-**Not adopted yet: best-of-N.** Muse varies about ±0.04 ArcFace from one call to the next on the same input, so making 2–3 pictures per shot ($0.02–0.03) and keeping the best Real-Me score is the most likely lever. It has not been tested enough to recommend.
+Use whatever the product's display name is for `title`. `seconds` may carry only this view; pass all three if they are to hand.
+
+What happens:
+
+- The library keeps **one entry per scan, product and model**. Its sheet is drawn again each time another view of that try-on finishes.
+- The sheet goes to Photos when no other view of that try-on is still being made, and only if it shows more views than the sheet already saved. A try-on whose side views are opened later puts a second, fuller sheet in Photos.
+- Saving asks for add-only Photos access the first time. `NSPhotoLibraryAddUsageDescription` is already in the project.
+
+### B3. The Library button
+
+Add a **Library** button that presents `TryOnLibraryView()` in a sheet. Suggested places: beside the model pill on the Try On slide (`TryOnSlide`, bottom leading overlay) and in the Style header beside the same pill. Style it like the pill, and keep a 44 pt tap area.
+
+```swift
+.sheet(isPresented: $showLibrary) { TryOnLibraryView() }
+```
+
+The screen has: a grid of sheets, newest first; a full-screen view with pinch and double-tap zoom; Save to Photos; Share (the sheet plus the six separate pictures); Delete; Delete all; and a switch for saving sheets to Photos automatically.
+
+The screen uses plain system styling. Restyle it with the app's fonts and colours.
+
+### B4. What the sheet looks like
+
+- Header: product name, PID, model, date, scan id, how many views are done.
+- Row 1, "YOUR PHOTOS": the front, left and right photos the customer took.
+- Row 2, "TRY-ON": the try-on picture for each, with the seconds it took.
+- Each cell is 1024 × 1536 and nothing is cropped. The sheet is about 3216 × 3668 px and about 2 MB, so it can be zoomed to check skin and the temple print.
+
+### B5. Where it is stored, and privacy
+
+`Application Support/TryOn/library/<scan>_<pid>_<model>/` holds `sheet.jpg`, `photo_<view>.jpg`, `tryon_<view>.jpg` and `entry.json`. The folder is kept out of device backups.
+
+The library is a folder of its own, so a new scan does **not** clear it. This is on purpose for testing: results from several scans can be compared. It also means face photos stay on the phone after the scan is deleted. **This is for internal test builds.** Decide before a public release whether customers get a library, and if they do, clear it in `deleteScan`.
 
 ---
 
-## 4. Early results, 18 Dec 2026 (small sample)
+## Part C. Checks before you hand the build over
 
-Real-Me without the judge, average of left / front / right, one tester, our test bench's studio prompt at 1024 × 1536, a different PID in most runs:
+Must still be true:
 
-| Model | Runs | Real-Me per run | Seen by eye |
-|---|---|---|---|
-| MAI-Image 2.7 | 1 | 0.77 | closest to the real face |
-| Muse Image 2 | 5 | 0.41, 0.62, 0.63, 0.65, 0.68 | frame correct; skin smoothed; hairline lifted on one side shot |
-| GPT Image 2.6 | 2 | 0.52, 0.61 | face drifts more than MAI |
+1. With GPT Image or MAI picked, a try-on makes the same request as before (same prompt, images and size) and the same cache folders are used.
+2. The default model on a fresh install has not changed.
+3. The square scan photos are byte-for-byte what they were.
 
-Muse is also behind the open-source models we are testing on our own GPU on face quality (not a like-for-like test). These are early numbers, not a benchmark.
+Muse, on a phone with a fresh scan:
+
+4. Pick **Muse 2** in the pill and make a front view. The picture is 1024 × 1536 and shows the same face, hair and expression as the scan photo, with a white backdrop and a dark grey T-shirt.
+5. Open the left and right views. Each keeps the head angle of its own scan photo.
+6. `tryon-usage.jsonl` has two lines per view with `backend: "meta"` and `costUSD: 0.01`.
+7. Remove the Meta key and try again: the app shows the "not connected" message and makes no call.
+
+Library:
+
+8. After step 4, the Library button shows one entry with a sheet that has the front column filled.
+9. After step 5, the same entry's sheet has all three columns, and Photos has a sheet with three views.
+10. Make a try-on with MAI on the same product: it appears as a second entry.
+11. Take a new scan: the earlier entries are still in the library.
 
 ---
 
-## 5. Spend guard
+## What was checked, and what was not
 
-Our test bench stops every OpenRouter call once the key has spent **$30** (it reads `/api/v1/key` before each call and refuses if it cannot check). The app does not have this check: set a matching **credit limit on the OpenRouter key** in the OpenRouter dashboard, and watch Muse spend in the Meta developer console (at $0.01 a picture it is small, but the app retries on QC fails).
+Checked on a Mac, 22 December 2026:
+
+- The five new files compile in Swift 5 and Swift 6 mode (macOS 14 target, with stand-ins for `TryOnError` and `TryOnConfig`).
+- `MuseTryOn`'s two prompts are identical, character for character, to the ones our test bench used for the results above.
+- A live two-step call through `MuseTryOn.make` returned a 1024 × 1536 picture in 14.7 s.
+- `TryOnLibrary.record` wrote an entry, the six pictures and a 3216 × 3668 sheet, and drew the sheet again when two more views were added.
+
+Not checked:
+
+- **None of this has been built inside the LK2.0 Xcode project or run on a phone.** The patch steps were written by reading the app's code, not by compiling them.
+- Saving to Photos, the library screen and the tall scan crop on a real camera frame.
+- Style pictures on Muse.
+
+Known limits:
+
+- A side view made from a front-only upload is not an edit, so the face can still change there.
+- The frame's size on the face is the model's guess. The prompt gives the catalogue width in mm, but nothing measures the face, so the picture is not a fit check.
+- About 1 picture in 40 had a product defect in our check. There is no automatic re-check of the product yet.

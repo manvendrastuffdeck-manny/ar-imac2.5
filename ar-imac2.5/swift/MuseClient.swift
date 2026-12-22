@@ -1,13 +1,11 @@
 import Foundation
 
-// ar-imac2.5: Meta Muse Image on the Meta Model API (https://api.meta.ai/v1/images/edits), for LK2.0 Try On and Style.
-// Checked live on 18 Dec 2026 from the AR-iMac Studio (51 calls): muse-image-2.0 and muse-image-1.0 both answer.
+// ar-imac2.5: Meta Muse Image 2 on the Meta Model API (https://api.meta.ai/v1/images/edits), for LK2.0 Try On.
+// 2.5.1 (22 Dec 2026): Muse Image 2 only (Muse Image 1 removed), and `exactSize` for the edit route in MuseTryOn.swift.
 //
 // What is different from MAI on OpenRouter:
-//  * Flat $0.01 per returned image for both models. Image tokens are not billed; failed calls are not billed.
-//  * Muse Image 2 renders the exact size asked for (any aspect from 1:4 to 4:1, 262,144 to 4,608,000 pixels,
-//    sides rounded up to a multiple of 16). Muse Image 1 takes only the aspect ratio and picks its own resolution
-//    (1280 x 1920 asked 1024 x 1536).
+//  * Flat $0.01 per returned image. Image tokens are not billed; failed calls are not billed.
+//  * Muse Image 2 renders the exact size asked for (any aspect from 1:4 to 4:1, 262,144 to 4,608,000 pixels).
 //  * Muse Image 2 refers to inputs as @Image1, @Image2 ... in send order, and EVERY @ImageN mention counts toward its
 //    10-image cap (HTTP 400 "prompt gives the planner 11 images" with 4 images and the full Try On prompt). This
 //    client therefore tags only the FIRST mention of each "Image N" in the app's prompt and leaves later mentions
@@ -18,16 +16,14 @@ import Foundation
 
 public enum MuseModel: String, CaseIterable, Codable, Sendable {
     case muse2 = "muse-image-2.0"
-    case muse1 = "muse-image-1.0"
 
     public var displayName: String {
         switch self {
         case .muse2: return "Muse Image 2"
-        case .muse1: return "Muse Image 1"
         }
     }
 
-    /// dev.meta.ai/docs/pricing-rate-limits (read 18 Dec 2026): $0.01 per returned image, both models.
+    /// dev.meta.ai/docs/pricing-rate-limits (read 18 Dec 2026): $0.01 per returned image.
     public var usdPerImage: Double { 0.01 }
 
     /// Up to 10 input images per call. The app sends at most 5.
@@ -81,6 +77,18 @@ public struct MuseClient: Sendable {
         return "\(W)x\(H)"
     }
 
+    /// The size exactly as given when Muse Image 2 accepts it, else the rounded one. The edit route asks for the
+    /// base photo's own size, so the picture is not re-composed: a size inside the limits "comes back exactly as
+    /// you asked, even when a side isn't a multiple of 16" (dev.meta.ai/docs/muse-image, read 22 Dec 2026).
+    public static func exactSize(width: Int, height: Int) -> String {
+        let px = width * height
+        let ratio = Double(width) / Double(max(height, 1))
+        guard width > 0, height > 0, px >= 262_144, px <= 4_608_000, ratio >= 0.25, ratio <= 4 else {
+            return size(width: width, height: height)
+        }
+        return "\(width)x\(height)"
+    }
+
     /// One `POST /v1/images/edits` (JSON body, images as data URLs). Returns the picture, Meta's `x-request-id` and usage.
     /// `images`: base64 strings, data URLs or https URLs, in the same order the prompt numbers them.
     public func edit(
@@ -89,6 +97,7 @@ public struct MuseClient: Sendable {
         model: MuseModel = .muse2,
         width: Int,
         height: Int,
+        exactSize: Bool = false,
         user: String? = nil,
         pid: String? = nil,
         pose: String? = nil
@@ -107,7 +116,7 @@ public struct MuseClient: Sendable {
             "model": model.rawValue,
             "prompt": Self.tagImages(prompt, model: model),
             "images": refs,
-            "size": Self.size(width: width, height: height),
+            "size": exactSize ? Self.exactSize(width: width, height: height) : Self.size(width: width, height: height),
             "n": 1,
             "output_format": "jpeg",
             "response_format": "b64_json",

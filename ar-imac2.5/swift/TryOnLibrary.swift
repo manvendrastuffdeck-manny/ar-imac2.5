@@ -1,0 +1,211 @@
+import Foundation
+import Photos
+
+// ar-imac2.5.1 (22 Dec 2026): the try-on library. Every finished try-on is kept on the phone as one sheet
+// (TryOnSheet: the customer's photos on top, the try-on pictures below) together with the separate pictures, and the
+// sheet is also saved to the phone's Photos.
+//
+// Why: until now nothing a tester made could be looked at again or sent on, so results could not be compared.
+//
+// Where: Application Support/TryOn/library/<entry>/ (kept out of device backups: it holds face photos). It is a
+// folder of its own, so a new face scan, which clears the scan and the picture cache, does not clear the library.
+// The library is cleared only from its own screen. Internal test builds only: decide before a public release
+// whether customers should have it.
+//
+// One entry per scan, product and model. Its sheet is drawn again each time another view of that try-on finishes.
+
+public struct TryOnLibraryEntry: Codable, Identifiable, Equatable, Sendable {
+    /// Folder name: scan, product and model, made safe for a file name.
+    public var id: String
+    public var pid: String
+    public var title: String
+    public var model: String
+    public var scanID: String
+    public var date: Date
+    /// Views that have a try-on picture, in the order front, left, right.
+    public var views: [String]
+    /// Seconds each view took.
+    public var seconds: [String: Double]
+    /// How many views the sheet showed when it was last saved to Photos (0 = never).
+    public var photosViews: Int
+}
+
+public actor TryOnLibrary {
+    public static let shared = TryOnLibrary()
+    /// Posted on the main thread after the library changes, so a screen showing it can reload.
+    public static let changed = Notification.Name("TryOnLibraryChanged")
+    /// UserDefaults key. Unset or true: sheets are saved to Photos automatically.
+    public static let autoSaveKey = "tryOnLibraryAutoSave"
+    public static let viewOrder = ["front", "left", "right"]
+
+    public let root: URL
+
+    public init(root: URL? = nil) {
+        if let root {
+            self.root = root
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? FileManager.default.temporaryDirectory
+            self.root = base.appendingPathComponent("TryOn", isDirectory: true).appendingPathComponent("library", isDirectory: true)
+        }
+    }
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.dateEncodingStrategy = .iso8601
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        return e
+    }()
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    public static var autoSave: Bool {
+        UserDefaults.standard.object(forKey: autoSaveKey) == nil || UserDefaults.standard.bool(forKey: autoSaveKey)
+    }
+
+    // MARK: files
+
+    public nonisolated func folder(_ id: String) -> URL { root.appendingPathComponent(id, isDirectory: true) }
+    public nonisolated func sheetURL(_ id: String) -> URL { folder(id).appendingPathComponent("sheet.jpg") }
+    /// The sheet and the separate pictures of one entry, for sharing.
+    public nonisolated func files(_ id: String) -> [URL] {
+        let all = (try? FileManager.default.contentsOfDirectory(at: folder(id), includingPropertiesForKeys: nil)) ?? []
+        return all.filter { $0.pathExtension != "json" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+    }
+
+    static func safe(_ s: String) -> String {
+        String(s.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "." ? $0 : "_" })
+    }
+
+    // MARK: record
+
+    /// Call when a try-on view has been written to disk. Copies the pictures, draws the sheet again and, when
+    /// `saveToPhotos` is true and the sheet shows more views than the one already in Photos, saves it there.
+    ///
+    /// - `inputs`: the customer's photos by view ("front", "left", "right").
+    /// - `outputs`: the try-on pictures by view. Only finished views.
+    /// - `saveToPhotos`: pass false while another view of this try-on is still being made, so Photos gets one
+    ///   sheet with every view and not one sheet per view.
+    @discardableResult
+    public func record(
+        pid: String,
+        title: String,
+        model: String,
+        scanID: String,
+        inputs: [String: URL],
+        outputs: [String: URL],
+        seconds: [String: Double] = [:],
+        saveToPhotos: Bool = true
+    ) async -> TryOnLibraryEntry? {
+        let fm = FileManager.default
+        let id = Self.safe("\(scanID)_\(pid)_\(model)")
+        let dir = folder(id)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            var values = URLResourceValues()
+            values.isExcludedFromBackup = true
+            var r = root
+            try? r.setResourceValues(values)
+        } catch { return nil }
+
+        // separate pictures, so each can be opened or sent on its own
+        var kept: [String: (input: URL?, output: URL?)] = [:]
+        for view in Self.viewOrder {
+            var pair: (input: URL?, output: URL?) = (nil, nil)
+            if let src = inputs[view] { pair.input = copy(src, to: dir.appendingPathComponent("photo_\(view).\(ext(src))")) }
+            if let src = outputs[view] { pair.output = copy(src, to: dir.appendingPathComponent("tryon_\(view).\(ext(src))")) }
+            kept[view] = pair
+        }
+        let views = Self.viewOrder.filter { kept[$0]?.output != nil }
+        guard !views.isEmpty else { return nil }
+
+        let old = entry(id)
+        let date = Date()
+        let stamp = DateFormatter()
+        stamp.dateFormat = "d MMM yyyy, HH:mm"
+        func name(_ v: String) -> String { v.prefix(1).uppercased() + v.dropFirst() }
+        let content = TryOnSheet.Content(
+            title: title,
+            lines: ["PID \(pid)  ·  \(model)", "\(stamp.string(from: date))  ·  scan \(scanID)  ·  \(views.count) of 3 views"],
+            top: Self.viewOrder.map { .init(caption: name($0), image: kept[$0]?.input, placeholder: "No \($0) photo") },
+            bottom: Self.viewOrder.map { v in
+                let s = seconds[v].map { "  ·  \(String(format: "%.1f", $0)) s" } ?? ""
+                return .init(caption: name(v) + (kept[v]?.output == nil ? "" : s), image: kept[v]?.output)
+            })
+        guard let sheet = TryOnSheet.render(content) else { return nil }
+        do { try sheet.write(to: sheetURL(id), options: .atomic) } catch { return nil }
+
+        var e = TryOnLibraryEntry(id: id, pid: pid, title: title, model: model, scanID: scanID, date: date, views: views,
+                                  seconds: seconds, photosViews: old?.photosViews ?? 0)
+        if saveToPhotos, Self.autoSave, views.count > e.photosViews, await Self.saveToPhotos(sheetURL(id)) {
+            e.photosViews = views.count
+        }
+        write(e)
+        await MainActor.run { NotificationCenter.default.post(name: Self.changed, object: nil) }
+        return e
+    }
+
+    private func ext(_ url: URL) -> String { url.pathExtension.isEmpty ? "jpg" : url.pathExtension.lowercased() }
+
+    private func copy(_ src: URL, to dst: URL) -> URL? {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: src.path) else { return fm.fileExists(atPath: dst.path) ? dst : nil }
+        try? fm.removeItem(at: dst)
+        do { try fm.copyItem(at: src, to: dst); return dst } catch { return nil }
+    }
+
+    private func write(_ e: TryOnLibraryEntry) {
+        if let d = try? Self.encoder.encode(e) { try? d.write(to: folder(e.id).appendingPathComponent("entry.json"), options: .atomic) }
+    }
+
+    // MARK: read
+
+    public func entry(_ id: String) -> TryOnLibraryEntry? {
+        guard let d = try? Data(contentsOf: folder(id).appendingPathComponent("entry.json")) else { return nil }
+        return try? Self.decoder.decode(TryOnLibraryEntry.self, from: d)
+    }
+
+    /// Newest first.
+    public func entries() -> [TryOnLibraryEntry] {
+        let dirs = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        return dirs.compactMap { entry($0.lastPathComponent) }.sorted { $0.date > $1.date }
+    }
+
+    // MARK: change
+
+    public func delete(_ id: String) async {
+        try? FileManager.default.removeItem(at: folder(id))
+        await MainActor.run { NotificationCenter.default.post(name: Self.changed, object: nil) }
+    }
+
+    public func deleteAll() async {
+        try? FileManager.default.removeItem(at: root)
+        await MainActor.run { NotificationCenter.default.post(name: Self.changed, object: nil) }
+    }
+
+    /// Saves one entry's sheet to Photos now (the button in the library). Returns false when the user refused access.
+    public func saveToPhotos(_ id: String) async -> Bool {
+        guard await Self.saveToPhotos(sheetURL(id)) else { return false }
+        if var e = entry(id) { e.photosViews = e.views.count; write(e) }
+        return true
+    }
+
+    /// Adds a picture file to the phone's Photos. Needs `NSPhotoLibraryAddUsageDescription` in Info.plist (LK2 has it).
+    /// Asks for add-only access the first time.
+    public static func saveToPhotos(_ file: URL) async -> Bool {
+        guard FileManager.default.fileExists(atPath: file.path) else { return false }
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { return false }
+        do {
+            try await PHPhotoLibrary.shared().performChanges {
+                PHAssetCreationRequest.forAsset().addResource(with: .photo, fileURL: file, options: nil)
+            }
+            return true
+        } catch {
+            return false
+        }
+    }
+}

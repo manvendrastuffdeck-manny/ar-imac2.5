@@ -2,7 +2,7 @@ import Foundation
 
 // Unified backend selector & per-generation JSONL ledger for LK2.0 AR Try-On (ar-imac2.5).
 // Lets Prakhar switch between OpenAI GPT Image 2.5/2.6, OpenRouter MAI-Image 2.7 / 2.7 Flash and
-// (new in 2.5) Meta Muse Image 2 / 1 with zero changes to TryOnStore / StyleStore call sites.
+// (new in 2.5) Meta Muse Image 2 with zero changes to TryOnStore / StyleStore call sites.
 
 public enum TryOnImageBackend: Equatable, Hashable, Sendable {
     case openAI(model: String)
@@ -16,7 +16,6 @@ public enum TryOnImageBackend: Equatable, Hashable, Sendable {
     public static let mai27Flash = TryOnImageBackend.openRouterMAI(model: .mai27Flash)
     /// ar-imac2.5: Meta Muse Image 2 ($0.01 a picture, 8-18 s). For testing; see README "Choose the model".
     public static let muse2 = TryOnImageBackend.meta(model: .muse2)
-    public static let muse1 = TryOnImageBackend.meta(model: .muse1)
 
     public var id: String {
         switch self {
