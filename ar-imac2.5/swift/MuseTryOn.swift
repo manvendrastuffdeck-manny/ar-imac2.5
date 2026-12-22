@@ -175,6 +175,35 @@ public enum MuseTryOn {
         return ctx.makeImage()
     }
 
+    /// Where the head is in a camera frame, from face tracking: its middle as a share of the frame (0...1, y from
+    /// the top) and how much of the frame's height to keep (1 = all of it; smaller when the person stood further
+    /// away, so the head comes out the same size in every photo).
+    public struct HeadAnchor: Sendable {
+        public var x: CGFloat, y: CGFloat, zoom: CGFloat
+        public init(x: CGFloat, y: CGFloat, zoom: CGFloat) { self.x = x; self.y = y; self.zoom = zoom }
+    }
+
+    /// A 2:3 photo cut around a tracked head, the same way for the front and the side photos: the head's middle
+    /// sits on the centre line, 40% down from the top, at one size. Returns nil when the anchor is unusable.
+    public static func tallCrop(_ cg: CGImage, head: HeadAnchor, width: Int = 1024) -> CGImage? {
+        let W = CGFloat(cg.width), H = CGFloat(cg.height)
+        guard head.x.isFinite, head.y.isFinite, head.zoom.isFinite, (0...1).contains(head.x), (0...1).contains(head.y) else { return nil }
+        let bh = min(H * min(1, max(0.5, head.zoom)), 1.5 * W)
+        let bw = bh / 1.5
+        guard bw > 64, bh > 96 else { return nil }
+        let left = min(max(0, head.x * W - bw / 2), W - bw)
+        let top = min(max(0, head.y * H - 0.40 * bh), H - bh)
+        let box = CGRect(x: left.rounded(.down), y: top.rounded(.down), width: bw.rounded(.down), height: bh.rounded(.down))
+        guard let crop = cg.cropping(to: box) else { return nil }
+        let outH = width * 3 / 2
+        guard let ctx = CGContext(data: nil, width: width, height: outH, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: outH))
+        return ctx.makeImage()
+    }
+
     /// Pixel size of encoded image data, read from its header.
     public static func pixelSize(of data: Data) -> (width: Int, height: Int)? {
         guard let src = CGImageSourceCreateWithData(data as CFData, nil),

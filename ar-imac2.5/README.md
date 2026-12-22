@@ -2,6 +2,8 @@
 
 For the **LK2.0** iOS developer and their coding agent. Updated 22 December 2026.
 
+> **Update, 2.5.2 (22 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** Everything below now exists as one patch for the app's `main`, built and run on a phone, with two scan fixes added (side photos at a 55 degree turn, and one frame for the front, left and right photos). The patch is sent to the app's developer directly; that folder says how to apply it. The steps below still explain each part, but where they differ from the patch, the patch is right.
+
 This push adds two things to the app:
 
 1. **Muse Image 2 as a pickable image model**, using a two-step *edit* of the customer's own photo. This is the only Muse route we ship. It keeps the face and gives the right product.
