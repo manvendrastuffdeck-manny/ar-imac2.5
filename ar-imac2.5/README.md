@@ -1,8 +1,8 @@
-# AR-iMac 2.5.5: Muse Image 2 edit route and a try-on library for LK2.0
+# AR-iMac 2.5.6: Muse Image 2 edit route and a try-on library for LK2.0
 
 For the **LK2.0** iOS developer and their coding agent. Updated 29 December 2026.
 
-> **Update, 2.5.5 (29 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** App build 20 already has Parts A and B below. The update adds side views at 20 degrees with a level head, visible clear lenses, no low-light grain, and a black top (square neck for women, round neck for men). It is one patch for build 20, sent to the app's developer directly. The steps below explain each part for an app that has none of it. Where they differ from the patch, the patch is right.
+> **Update, 2.5.6 (29 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** App build 20 already has Parts A and B below. The update adds side views at 20 degrees with a level head, visible clear lenses, no low-light grain, the customer's own skin colour in every view, and a black top (square neck for women, round neck for men). It is one patch for build 20, sent to the app's developer directly. The steps below explain each part for an app that has none of it. Where they differ from the patch, the patch is right.
 
 This push adds two things to the app:
 
@@ -21,7 +21,7 @@ Paste this into Claude Code inside the LK2.0 iOS repo:
 
 ```text
 Fetch the ar-imac2.5 repository (branch main, the link you were sent) and read ar-imac2.5/README.md in full.
-Wire AR-iMac 2.5.5 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
+Wire AR-iMac 2.5.6 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
 (try-on library) step by step, then run the checks in Part C.
 
 Rules:
@@ -69,6 +69,7 @@ Two more rules make this work:
 - **The output size is the base photo's own size.** The model then has nothing to re-compose. So the base photo must already have the shape of the finished picture: a 2:3 head-and-shoulders crop, 1024 × 1536.
 - **One request does one job.** Asking for the eyewear, backdrop and T-shirt in a single request redrew the front face in our test.
 - **The pose is corrected in step 1, never in step 2** (2.5.5). In step 2 the same words also changed the skin colour.
+- **The skin colour is copied back after step 2, on the phone** (2.5.6). Step 2 made the skin redder by a different amount in each view, whatever the prompt said. `MuseTryOn.make` does this itself (`holdSkin`), so there is nothing to wire.
 
 Checked on 22 December, with the first wording, on 10 products and 2 faces, 39 pictures: the face held in every picture, and there was one product defect (a far lens drawn as a wire outline on one side view). This was judged by eye on contact sheets, not scored.
 
@@ -230,7 +231,7 @@ png = out.imageData
 
 When `museEdit` is false (a side view from a front-only upload), leave the existing path alone. It reaches Muse through the `.meta` case in `make`. That picture is a new portrait, not an edit: turning a head cannot be an edit.
 
-In `TryOnConfig.recipe`, add `"+muse-edit3"` when `usesMuse`, so a later prompt change can retire these pictures by changing the word.
+In `TryOnConfig.recipe`, add `"+muse-edit4"` when `usesMuse`, so a later prompt change can retire these pictures by changing the word.
 
 ### A8. Style tab
 
@@ -345,7 +346,7 @@ Library:
 
 ## What was checked, and what was not
 
-The 2.5.5 checks are in [`lk2-app-update/`](lk2-app-update/). The list below is from 22 December, before the 2.5.5 wording.
+The 2.5.5 and 2.5.6 checks are in [`lk2-app-update/`](lk2-app-update/). The list below is from 22 December, before these changes.
 
 Checked on a Mac, 22 December 2026:
 

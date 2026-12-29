@@ -1,6 +1,8 @@
 import Foundation
 import CoreGraphics
 import ImageIO
+import Vision
+import simd
 
 // ar-imac2.5.1 (22 Dec 2026): Try On with Meta Muse Image 2 as a two-step EDIT of the customer's own photo.
 //
@@ -13,6 +15,8 @@ import ImageIO
 //   step 2  the step-1 picture             -> white studio backdrop + black top, camera noise removed
 // 2.5.5 (29 Dec 2026): pose lock (20-degree sides, head level), visible clear lenses, no low-light grain, and the temple
 // photo again in step 2 so the logo is not redrawn. No colour grade. Tests: 3 people, 2 PIDs, 12 side pictures.
+// 2.5.6 (29 Dec 2026): step 2 still made the skin redder, by a different amount in each view, so `holdSkin` copies the skin
+// colour back from the customer's own photo after step 2. On the phone, no extra call.
 // One request doing both jobs redrew the front face (tested 22 Dec), so the two steps stay separate.
 //
 // Checked on 10 products and 2 faces (39 pictures): the face held in every picture; one product defect.
@@ -53,7 +57,7 @@ public enum MuseTryOn {
     }
 
     public struct Result: Sendable {
-        /// The finished picture (step 2).
+        /// The finished picture (step 2, with the photo's own skin colour).
         public let imageData: Data
         /// The eyewear-only edit (step 1), kept so a change can be traced to the step that made it.
         public let step1Data: Data
@@ -217,7 +221,9 @@ public enum MuseTryOn {
         let two = try await client.edit(prompt: studioStepPrompt(clearLens: !product.sunglasses, templePhoto: arm != nil),
                                         images: [dataURL(one.imageData)] + [arm].compactMap { $0 }, model: .muse2,
                                         width: size.width, height: size.height, exactSize: true, user: user, pid: pid, pose: pose)
-        return Result(imageData: two.imageData, step1Data: one.imageData, requestIDs: [one.requestID, two.requestID],
+        let samePose = correction(angles, isFront: isFront, lookingLeft: lookingLeft) == nil
+        let held = holdSkin(picture: two.imageData, reference: one.imageData, photo: base, samePose: samePose)
+        return Result(imageData: held, step1Data: one.imageData, requestIDs: [one.requestID, two.requestID],
                       usages: [one.usage, two.usage], prompt: prompt, width: size.width, height: size.height)
     }
 
@@ -314,6 +320,188 @@ public enum MuseTryOn {
         guard let out, let dst = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dst, out, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
         return CGImageDestinationFinalize(dst) ? dataURL(jpeg as Data) : nil
+    }
+
+    // MARK: skin colour (AR-iMac 2.5.6)
+
+    /// Puts the person's own skin colour back. Step 2 made the skin redder by a different amount in every view, whatever
+    /// the prompt said (29 Dec), so the colour is copied from the photos instead of asked for. `picture` is the step 2
+    /// result, `reference` the step 1 picture (same pose, so it can be compared place by place), `photo` the scan photo.
+    /// `samePose`: step 1 did not have to correct the pose, so the photo lines up with the two pictures as well.
+    ///
+    /// Only a smooth colour difference is moved, never detail: nothing of the old picture, its room or its grain comes back.
+    /// It is measured on the face alone (a red kurta must not tint the neck), and black, grey and white (hair, top, backdrop)
+    /// and the eyewear keep their colour. Returns `picture` as it is when no face or no skin is found.
+    public static func holdSkin(picture: Data, reference: Data, photo: Data, samePose: Bool) -> Data {
+        guard let size = pixelSize(of: picture), var px = rgba(picture, size.width, size.height) else { return picture }
+        let w = size.width, h = size.height, step = 4, sw = w / step, sh = h / step, n = sw * sh
+        guard sw > 32, sh > 32, let p2 = rgba(picture, sw, sh), let p1 = rgba(reference, sw, sh), let p0 = rgba(photo, sw, sh),
+              let face = faceBox(px, w, h) else { return picture }
+        let l2 = (0..<n).map { lab(p2, $0) }, l1 = (0..<n).map { lab(p1, $0) }, l0 = (0..<n).map { lab(p0, $0) }
+
+        // the skin of the face, seen in both pictures
+        let fx0 = max(0, Int(face.minX * CGFloat(sw))), fx1 = min(sw, Int(face.maxX * CGFloat(sw)))
+        let fy0 = max(0, Int((face.minY - 0.15 * face.height) * CGFloat(sh))), fy1 = min(sh, Int(face.maxY * CGFloat(sh)))
+        guard fx1 > fx0, fy1 > fy0 else { return picture }
+        var at: [Int] = []
+        for y in fy0..<fy1 { for x in fx0..<fx1 where skin(l2[y * sw + x]) && skin(l1[y * sw + x]) { at.append(y * sw + x) } }
+        guard at.count > (fx1 - fx0) * (fy1 - fy0) / 12 else { return picture }
+        let usual = median(at.map { l1[$0] - l2[$0] }), own = median(at.map { l1[$0] }), now = median(at.map { l2[$0] })
+        // a scarf or a tinted lens inside the face box changes in another way than the skin does
+        at = at.filter { let e = l1[$0] - l2[$0] - usual; return abs(e.x) < 14 && abs(e.y) < 8 && abs(e.z) < 10 }
+        // step 1 itself drifts a little from the photo: one small shift for the whole face
+        let seen = at.filter { skin(l0[$0]) }
+        let shift = seen.count > at.count / 3 ? simd_clamp(median(seen.map { l0[$0] - l1[$0] }), SIMD3(repeating: -6), SIMD3(repeating: 6)) : .zero
+
+        var d = [[Float]](repeating: [Float](repeating: 0, count: n), count: 3), m = [Float](repeating: 0, count: n)
+        for i in at {
+            let e = simd_clamp(l1[i] - l2[i], SIMD3(repeating: -20), SIMD3(repeating: 20))
+            m[i] = 1
+            for c in 0..<3 { d[c][i] = e[c] }
+        }
+        let r = max(2, sw / 32), mb = blur(m, sw, sh, r)
+        for c in 0..<3 {
+            let b = blur(d[c], sw, sh, r)
+            for i in 0..<n { d[c][i] = (b[i] + 0.05 * usual[c]) / (mb[i] + 0.05) + shift[c] }      // away from the face: the usual change
+        }
+
+        // the eyewear: what step 1 added to the photo and does not look like this person's skin
+        var keep = [Float](repeating: 1, count: n)
+        if samePose {
+            for y in fy0..<fy1 { for x in max(0, fx0 - sw / 16)..<min(sw, fx1 + sw / 16) {
+                let i = y * sw + x
+                if simd_length(l1[i] + shift - l0[i]) > 12, simd_length(l1[i] - own) > 14 { keep[i] = 0 }
+            } }
+            // only areas, such as a tinted lens: a thin line is mostly the frame's shadow on the skin
+            keep = near(near(keep, sw, sh, max), sw, sh, min)
+            keep = blur(keep, sw, sh, 1)
+        }
+        let chroma = max(12, (now.y * now.y + now.z * now.z).squareRoot())
+
+        px.withUnsafeMutableBufferPointer { p in
+            for y in 0..<h {
+                let fy = min(max((Float(y) + 0.5) / Float(step) - 0.5, 0), Float(sh - 1)), y0 = Int(fy), y1 = min(y0 + 1, sh - 1), ty = fy - Float(y0)
+                for x in 0..<w {
+                    let i = (y * w + x) * 4
+                    let v = lab(p[i], p[i + 1], p[i + 2]), k = warmth(v, chroma)
+                    guard k > 0 else { continue }
+                    let fx = min(max((Float(x) + 0.5) / Float(step) - 0.5, 0), Float(sw - 1)), x0 = Int(fx), x1 = min(x0 + 1, sw - 1), tx = fx - Float(x0)
+                    func mix(_ a: [Float]) -> Float {
+                        (a[y0 * sw + x0] * (1 - tx) + a[y0 * sw + x1] * tx) * (1 - ty) + (a[y1 * sw + x0] * (1 - tx) + a[y1 * sw + x1] * tx) * ty
+                    }
+                    let o = rgb(v + SIMD3(mix(d[0]), mix(d[1]), mix(d[2])) * k * mix(keep))
+                    p[i] = o.x; p[i + 1] = o.y; p[i + 2] = o.z
+                }
+            }
+        }
+        return encode(px, w, h, png: picture.starts(with: [0x89, 0x50, 0x4E, 0x47])) ?? picture
+    }
+
+    /// The largest face as a share of the picture, y from the top.
+    private static func faceBox(_ px: [UInt8], _ w: Int, _ h: Int) -> CGRect? {
+        guard let cg = image(px, w, h) else { return nil }
+        let ask = VNDetectFaceRectanglesRequest()
+        try? VNImageRequestHandler(cgImage: cg).perform([ask])
+        guard let b = ask.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width })?.boundingBox else { return nil }
+        return CGRect(x: b.minX, y: 1 - b.maxY, width: b.width, height: b.height)
+    }
+
+    private static func median(_ v: [SIMD3<Float>]) -> SIMD3<Float> {
+        guard !v.isEmpty else { return .zero }
+        return SIMD3(v.map(\.x).sorted()[v.count / 2], v.map(\.y).sorted()[v.count / 2], v.map(\.z).sorted()[v.count / 2])
+    }
+
+    /// Clearly skin: used to measure.
+    private static func skin(_ v: SIMD3<Float>) -> Bool {
+        v.x > 18 && v.x < 92 && v.y > 4 && v.z > 4 && v.y * v.y + v.z * v.z > 90 && v.z < 4 * v.y && v.y < 2.5 * v.z
+    }
+    /// How much of the change a pixel takes, 0...1: all of it on skin, none on neutral hair, cloth and backdrop, and none on
+    /// colours far stronger than this face's skin (`chroma`), such as an orange lens.
+    private static func warmth(_ v: SIMD3<Float>, _ chroma: Float) -> Float {
+        guard v.y > 0, v.z > 0 else { return 0 }
+        let c = (v.y * v.y + v.z * v.z).squareRoot(), t = min(max((c - 3) / 8, 0), 1)
+        return t * t * (3 - 2 * t) * min(max((2.3 * chroma - c) / (0.6 * chroma), 0), 1)
+    }
+
+    private static let linear: [Float] = (0...255).map { let v = Float($0) / 255; return v <= 0.04045 ? v / 12.92 : powf((v + 0.055) / 1.055, 2.4) }
+    private static let gamma: [UInt8] = (0...4095).map {
+        let v = Float($0) / 4095; return UInt8(((v <= 0.0031308 ? v * 12.92 : 1.055 * powf(v, 1 / 2.4) - 0.055) * 255).rounded())
+    }
+    private static func lab(_ p: [UInt8], _ i: Int) -> SIMD3<Float> { lab(p[i * 4], p[i * 4 + 1], p[i * 4 + 2]) }
+    private static func lab(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> SIMD3<Float> {
+        let r = linear[Int(r)], g = linear[Int(g)], b = linear[Int(b)]
+        func f(_ t: Float) -> Float { t > 0.008856 ? cbrtf(t) : 7.787 * t + 16 / 116 }
+        let x = f((0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047)
+        let y = f(0.2126729 * r + 0.7151522 * g + 0.0721750 * b)
+        let z = f((0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883)
+        return SIMD3(116 * y - 16, 500 * (x - y), 200 * (y - z))
+    }
+    private static func rgb(_ v: SIMD3<Float>) -> SIMD3<UInt8> {
+        func g(_ t: Float) -> Float { t > 0.206893 ? t * t * t : (t - 16 / 116) / 7.787 }
+        let fy = (v.x + 16) / 116
+        let x = g(fy + v.y / 500) * 0.95047, y = g(fy), z = g(fy - v.z / 200) * 1.08883
+        func e(_ t: Float) -> UInt8 { gamma[Int(min(max(t, 0), 1) * 4095 + 0.5)] }
+        return SIMD3(e(3.2404542 * x - 1.5371385 * y - 0.4985314 * z), e(-0.9692660 * x + 1.8760108 * y + 0.0415560 * z),
+                     e(0.0556434 * x - 0.2040259 * y + 1.0572252 * z))
+    }
+
+    /// The largest (or smallest) value in each 5 x 5 square.
+    private static func near(_ v: [Float], _ w: Int, _ h: Int, _ pick: (Float, Float) -> Float) -> [Float] {
+        var a = v, b = v
+        for y in 0..<h { for x in 2..<(w - 2) { let i = y * w + x; b[i] = pick(pick(pick(v[i - 2], v[i - 1]), pick(v[i + 1], v[i + 2])), v[i]) } }
+        for y in 2..<(h - 2) { for x in 0..<w { let i = y * w + x; a[i] = pick(pick(pick(b[i - 2 * w], b[i - w]), pick(b[i + w], b[i + 2 * w])), b[i]) } }
+        return a
+    }
+
+    /// Three box blurs, close to a Gaussian.
+    private static func blur(_ v: [Float], _ w: Int, _ h: Int, _ r: Int) -> [Float] {
+        var a = v, b = v
+        for _ in 0..<3 {
+            for (len, lines, along, across) in [(w, h, 1, w), (h, w, w, 1)] {
+                for line in 0..<lines {
+                    let s = line * across
+                    var acc: Float = 0
+                    for i in -r...r { acc += a[s + min(max(i, 0), len - 1) * along] }
+                    for i in 0..<len {
+                        b[s + i * along] = acc / Float(2 * r + 1)
+                        acc += a[s + min(i + r + 1, len - 1) * along] - a[s + max(i - r, 0) * along]
+                    }
+                }
+                swap(&a, &b)
+            }
+        }
+        return a
+    }
+
+    private static func rgba(_ data: Data, _ w: Int, _ h: Int) -> [UInt8]? {
+        // the thumbnail call turns a photo upright when it was stored on its side
+        guard let src = CGImageSourceCreateWithData(data as CFData, nil),
+              let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
+                  kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceThumbnailMaxPixelSize: 4096] as CFDictionary) else { return nil }
+        var px = [UInt8](repeating: 255, count: w * h * 4)
+        let ok = px.withUnsafeMutableBytes { buf -> Bool in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            ctx.interpolationQuality = .high
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? px : nil
+    }
+    private static func image(_ px: [UInt8], _ w: Int, _ h: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: Data(px) as CFData) else { return nil }
+        return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: w * 4,
+                       space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue), provider: provider,
+                       decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+    private static func encode(_ px: [UInt8], _ w: Int, _ h: Int, png: Bool) -> Data? {
+        let out = NSMutableData()
+        guard let cg = image(px, w, h),
+              let dst = CGImageDestinationCreateWithData(out, (png ? "public.png" : "public.jpeg") as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dst, cg, [kCGImageDestinationLossyCompressionQuality: 0.97] as CFDictionary)
+        return CGImageDestinationFinalize(dst) ? out as Data : nil
     }
 
     /// Pixel size of encoded image data, read from its header.
