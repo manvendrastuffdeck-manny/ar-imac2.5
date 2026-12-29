@@ -1,15 +1,15 @@
-# AR-iMac 2.5.1: Muse Image 2 edit route and a try-on library for LK2.0
+# AR-iMac 2.5.5: Muse Image 2 edit route and a try-on library for LK2.0
 
-For the **LK2.0** iOS developer and their coding agent. Updated 22 December 2026.
+For the **LK2.0** iOS developer and their coding agent. Updated 29 December 2026.
 
-> **Update, 2.5.4 (23 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** App build 13 runs our older single-call Muse route, so its pictures do not match the test phone. That folder explains the difference and how to apply the one patch made for build 13. The patch goes to the app's developer directly. The steps below still explain each part, but where they differ from the patch, the patch is right.
+> **Update, 2.5.5 (29 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** App build 20 already has Parts A and B below. The update adds side views at 20 degrees with a level head, visible clear lenses, no low-light grain, and a black top (square neck for women, round neck for men). It is one patch for build 20, sent to the app's developer directly. The steps below explain each part for an app that has none of it. Where they differ from the patch, the patch is right.
 
 This push adds two things to the app:
 
 1. **Muse Image 2 as a pickable image model**, using a two-step *edit* of the customer's own photo. This is the only Muse route we ship. It keeps the face and gives the right product.
 2. **A try-on library.** Every finished try-on is kept on the phone as one sheet (the customer's photos on top, then the product's catalogue photos, then the try-on pictures), saved to the phone's Photos, and shown behind a new **Library** button.
 
-Nothing changes for GPT Image or MAI-Image. Their prompts, sizes, keys and cache stay as they are. The default model on a fresh install becomes Muse Image 2.
+GPT Image and MAI-Image keep their sizes and keys. Since 2.5.5 they also get the 20 degree side photos, the new clothing words and new cache folders (step A9). The default model on a fresh install becomes Muse Image 2.
 
 > **Security notice:** never commit an API key (`META_MUSE_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`). Keep them in `TryOnSecrets.plist`, which git ignores.
 
@@ -21,15 +21,15 @@ Paste this into Claude Code inside the LK2.0 iOS repo:
 
 ```text
 Fetch the ar-imac2.5 repository (branch main, the link you were sent) and read ar-imac2.5/README.md in full.
-Wire AR-iMac 2.5.1 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
+Wire AR-iMac 2.5.5 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
 (try-on library) step by step, then run the checks in Part C.
 
 Rules:
 1. Add the five new files from ar-imac2.5/swift/ to LK2/Features/TryOn/. Do NOT copy anything from
    ar-imac2.5/swift/reference-do-not-copy/: those are older copies of files this app already has in newer form.
-2. Do not change TryOnPrompt, PromptPack, OpenAIClient, OpenRouterClient, or StyleStore. The only default that changes is the image model (step A4).
-   GPT Image and MAI must behave exactly as before. Muse is one more choice in the existing model pill.
-3. Keep the square scan photos exactly as they are. The tall scan photos in step A6 are extra files.
+2. Do not change PromptPack, OpenAIClient, OpenRouterClient, or StyleStore. In TryOnPrompt change only the clothing words
+   (step A9). The only default that changes is the image model (step A4). Muse is one more choice in the existing model pill.
+3. Keep the way the square scan photos are cropped exactly as it is. The tall scan photos in step A6 are extra files.
 4. Do not change the wording of the prompts in MuseTryOn.swift. They were tested word for word.
 5. Never commit API keys. Add META_MUSE_API_KEY only to the untracked TryOnSecrets.plist and to the example plist
    as an empty value.
@@ -62,14 +62,15 @@ Meta's Muse team advised three things: say **edit, not generate**; keep the face
 | Step | Images sent | What it changes |
 |---|---|---|
 | 1 | The customer's own photo for this view, then the catalogue photos (front, three-quarter, temple) | Adds the eyewear. Everything else in the photo stays. |
-| 2 | The step 1 picture alone | White studio backdrop and a dark grey T-shirt. Nothing else. |
+| 2 | The step 1 picture; on side views also the temple photo, on grey | White studio backdrop and a black top, and the camera's low-light grain removed. Nothing else. |
 
 Two more rules make this work:
 
 - **The output size is the base photo's own size.** The model then has nothing to re-compose. So the base photo must already have the shape of the finished picture: a 2:3 head-and-shoulders crop, 1024 × 1536.
 - **One request does one job.** Asking for the eyewear, backdrop and T-shirt in a single request redrew the front face in our test.
+- **The pose is corrected in step 1, never in step 2** (2.5.5). In step 2 the same words also changed the skin colour.
 
-Checked on 10 products and 2 faces, 39 pictures: the face held in every picture, and there was one product defect (a far lens drawn as a wire outline on one side view). This was judged by eye on contact sheets, not scored.
+Checked on 22 December, with the first wording, on 10 products and 2 faces, 39 pictures: the face held in every picture, and there was one product defect (a far lens drawn as a wire outline on one side view). This was judged by eye on contact sheets, not scored.
 
 | | Muse Image 2, edit route |
 |---|---|
@@ -168,13 +169,14 @@ case .meta(let museModel):
 /// Muse Image 2, two-step edit of the customer's own photo (AR-iMac 2.5.1). `base` is the photo for this view.
 @MainActor
 static func museTryOn(step: TryOnConfig.KeyStep, base: Data, product: MuseTryOn.Product, pose: TryOnPose,
-                      pid: String) async throws -> MuseTryOn.Result {
+                      angles: MuseTryOn.HeadAngles?, pid: String) async throws -> MuseTryOn.Result {
     let key = TryOnConfig.museKey
     guard !key.isEmpty else { throw TryOnError.noKey }
     let bg = AppLife.shared.beginTask()
     defer { AppLife.shared.endTask(bg) }
     let out = try await MuseTryOn.make(client: MuseClient(key: key), base: base, product: product,
                                        isFront: pose == .front, nearTemple: pose.nearTemple,
+                                       angles: angles, lookingLeft: pose == .left,
                                        user: userTag(step), pid: pid, pose: pose.rawValue)
     for u in out.usages { await usageLog.record(u) }
     return out
@@ -212,7 +214,10 @@ let product = MuseTryOn.Product(
     eyewear: info.eyewear, lens: info.lens, temple: info.temple, templeMM: info.templeMM,
     frameWidthMM: info.frameWidthMM, sunglasses: info.sunglasses, lensFromPhoto: false,
     frontImage: frontURI, threeQuarterImage: threeQuarterURI, templeImage: templeURI)
-let out = try await TryOnImages.museTryOn(step: .init(pose), base: base, product: product, pose: pose, pid: pid)
+// how the head sat in this photo (step A9); nil for an uploaded photo
+let m = scan.metrics, k = pose.rawValue
+let angles = m.yaw[k].map { MuseTryOn.HeadAngles(yaw: $0, pitch: m.pitch?[k], roll: m.roll?[k]) }
+let out = try await TryOnImages.museTryOn(step: .init(pose), base: base, product: product, pose: pose, angles: angles, pid: pid)
 requestIDs.append(contentsOf: out.requestIDs)
 png = out.imageData
 ```
@@ -225,11 +230,23 @@ png = out.imageData
 
 When `museEdit` is false (a side view from a front-only upload), leave the existing path alone. It reaches Muse through the `.meta` case in `make`. That picture is a new portrait, not an edit: turning a head cannot be an edit.
 
-In `TryOnConfig.recipe`, add `"+muse-edit2"` when `usesMuse`, so a later prompt change can retire these pictures by changing the word.
+In `TryOnConfig.recipe`, add `"+muse-edit3"` when `usesMuse`, so a later prompt change can retire these pictures by changing the word.
 
 ### A8. Style tab
 
 Style shares the model pill. With Muse picked, Style's own calls go through the `.meta` case in `make`, with Style's prompts and sizes. That path builds and answers, but **Style has not been tested on Muse**. If its pictures are poor, hide the Muse choice in Style rather than changing Style's prompts.
+
+### A9. Pose lock and clothing (2.5.5)
+
+Muse keeps the angle of the photo it edits, so the pose is fixed at the scan:
+
+1. In `TryOnConfig`: `sideYaw = 20`, `yawTolerance = 5`, `pitchLimit = 9`, `rollLimit = 6`, all in degrees. In `FaceCaptureSession`, fire the shutter only inside these limits.
+2. In `FaceMetrics`, add optional `pitch` and `roll` dictionaries beside `yaw`, and fill them at each capture. Yaw is positive to the person's own left, pitch is positive with the chin up.
+3. Pass the angles to `museTryOn` (A5b and A7). `MuseTryOn` adds a correction to step 1 only when a photo is outside its limits, for example a scan made before this update.
+4. In `TryOnQC`, fail a side view whose Vision yaw proxy is above 0.32.
+5. In `TryOnPrompt`, replace "plain dark grey crew-neck T-shirt" in both shot lines with `wearing \(MuseTryOn.outfit)`. Change the first part of `TryOnConfig.recipe` as well, so older pictures are not reused.
+
+`MuseTryOn.outfit` is the only place that decides the clothing. It is words only: no clothing picture is sent, and the app stores nobody's gender.
 
 ---
 
@@ -306,14 +323,14 @@ The library is a folder of its own, so a new scan does **not** clear it. This is
 
 Must still be true:
 
-1. With GPT Image or MAI picked, a try-on makes the same request as before (same prompt, images and size) and the same cache folders are used.
+1. With GPT Image or MAI picked, a try-on makes the same request as before, except for the clothing words and the side photos' angle (step A9).
 2. A fresh install starts on Muse Image 2; a phone with a saved model choice keeps it.
-3. The square scan photos are byte-for-byte what they were.
+3. The square scan photos are cropped and sized as they were.
 
 Muse, on a phone with a fresh scan:
 
-4. Pick **Muse 2** in the pill and make a front view. The picture is 1024 × 1536 and shows the same face, hair and expression as the scan photo, with a white backdrop and a dark grey T-shirt.
-5. Open the left and right views. Each keeps the head angle of its own scan photo.
+4. Pick **Muse 2** in the pill and make a front view. The picture is 1024 × 1536 and shows the same face, hair and expression as the scan photo, with a white backdrop and a black top: square neck for a woman, round neck for a man.
+5. Open the left and right views. Each shows a small turn, about 20 degrees, with the head level and both lenses visible.
 6. `tryon-usage.jsonl` has two lines per view with `backend: "meta"` and `costUSD: 0.01`.
 7. Remove the Meta key and try again: the app shows the "not connected" message and makes no call.
 
@@ -327,6 +344,8 @@ Library:
 ---
 
 ## What was checked, and what was not
+
+The 2.5.5 checks are in [`lk2-app-update/`](lk2-app-update/). The list below is from 22 December, before the 2.5.5 wording.
 
 Checked on a Mac, 22 December 2026:
 

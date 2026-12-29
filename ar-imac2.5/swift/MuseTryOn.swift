@@ -10,7 +10,9 @@ import ImageIO
 //
 // The route (same wording as the AR-iMac Studio, `prompt_muse_edit` + `MUSE_STUDIO_STEP` in pipeline/tryon.py):
 //   step 1  base photo + catalogue photos -> the same photo with the eyewear added, at the base photo's own size
-//   step 2  the step-1 picture alone       -> white studio backdrop + dark grey T-shirt, nothing else
+//   step 2  the step-1 picture             -> white studio backdrop + black top, camera noise removed
+// 2.5.5 (29 Dec 2026): pose lock (20-degree sides, head level), visible clear lenses, no low-light grain, and the temple
+// photo again in step 2 so the logo is not redrawn. No colour grade. Tests: 3 people, 2 PIDs, 12 side pictures.
 // One request doing both jobs redrew the front face (tested 22 Dec), so the two steps stay separate.
 //
 // Checked on 10 products and 2 faces (39 pictures): the face held in every picture; one product defect.
@@ -63,11 +65,62 @@ public enum MuseTryOn {
         public let height: Int
     }
 
+    /// How the head sits in one scan photo, degrees, as measured by face tracking (AR-iMac 2.5.5).
+    /// yaw: the turn, + = the person's own left. pitch: + = chin up. roll: sideways lean. Nil = not measured.
+    public struct HeadAngles: Sendable {
+        public var yaw: Double?, pitch: Double?, roll: Double?
+        public init(yaw: Double?, pitch: Double? = nil, roll: Double? = nil) { self.yaw = yaw; self.pitch = pitch; self.roll = roll }
+    }
+
+    // MARK: pose lock (AR-iMac 2.5.5)
+
+    /// The side views' fixed pose: a 20-degree turn, head level, eyes on the camera. The scan already takes the photo
+    /// there; this wording is only sent when a stored photo is off (an older scan at 30 degrees, a raised chin).
+    static func sidePose(lookingLeft: Bool, correction: String) -> String {
+        let s = lookingLeft ? "left" : "right", o = lookingLeft ? "right" : "left"
+        return "Pose: \(correction)a gentle three-quarter portrait, the standard eyewear catalogue angle, whatever angle the photo has now. The "
+            + "head is turned only slightly, about 20 degrees, so the nose points a little to the \(s) of the picture. Both eyes and "
+            + "both lenses are fully visible, the cheek on the \(s) side is still clearly seen beyond the nose, and the ear on the \(o) "
+            + "side is visible. The head is upright: chin level, not raised or lowered, no sideways lean. The shoulders "
+            + "are level and turned the same way. The eyes look straight into the camera lens."
+    }
+
+    static let frontPose = "a straight front portrait. The face points directly at the camera, the head is upright with the chin "
+        + "level, both ears equally visible, the shoulders level, and the eyes look into the lens."
+
+    /// Says what is wrong with this photo's pose, or nil when it is already inside the lock. Naming the fault moved
+    /// the head every time; a degree number alone did not (29 Dec tests).
+    static func correction(_ a: HeadAngles?, isFront: Bool, lookingLeft: Bool) -> String? {
+        guard let a else { return nil }
+        let turn = abs(a.yaw ?? 0), pitch = a.pitch ?? 0, roll = abs(a.roll ?? 0)
+        var faults: [String] = []
+        if isFront, turn > 8 { faults.append("the head is turned to one side: turn the face to point straight at the camera") }
+        if !isFront, turn > 25.5 {
+            let s = lookingLeft ? "left" : "right", o = lookingLeft ? "right" : "left"
+            faults.append("the head is turned too far to the \(s): rotate the face back towards the camera, to the \(o), until the turn is "
+                + "\(turn > 30 ? "about half of" : "a little less than") what it is now and the far eye and far cheek are fully in view")
+        }
+        if pitch > 10 { faults.append("the chin is raised: lower it until the face is level") }
+        if pitch < -10 { faults.append("the chin is dropped: raise it until the face is level") }
+        if roll > 7 { faults.append("the head leans sideways: straighten it") }
+        return faults.isEmpty ? nil : "In Image 1 " + faults.joined(separator: "; ") + ". Correct this. "
+    }
+
+    /// Clear lenses on a white studio looked like empty rims (PID 219830, 28 Dec).
+    static let clearLenses = "Lenses: both rims hold real clear lenses, not empty openings. Show the glass: a soft, faint studio-light reflection "
+        + "across the upper part of each lens, a thin bright edge where the lens meets the rim, and a very slight cool tone "
+        + "against the white background. The eyes stay fully visible through them."
+
     // MARK: prompts
 
     /// Step 1. Image 1 is the base photo; the catalogue photos follow in the order front, three-quarter, temple.
     /// `nearTemple` is `TryOnPose.nearTemple`.
-    public static func editPrompt(product p: Product, isFront: Bool, nearTemple: String) -> String {
+    /// `angles` + `lookingLeft` (the left view: the nose points to the picture's left) let a photo that is off be corrected
+    /// here, in step 1, while the room is still in the picture: done in step 2 it changed the skin colour.
+    public static func editPrompt(product p: Product, isFront: Bool, nearTemple: String,
+                                  angles: HeadAngles? = nil, lookingLeft: Bool = false) -> String {
+        let fix = correction(angles, isFront: isFront, lookingLeft: lookingLeft)
+        let pose = fix.map { isFront ? "Pose: \($0)" + frontPose : sidePose(lookingLeft: lookingLeft, correction: $0) }
         let f = 2
         let q: Int? = p.threeQuarterImage == nil ? nil : 3
         let t = q == nil ? 3 : 4
@@ -92,30 +145,46 @@ public enum MuseTryOn {
             "Inputs: Image 1 is the customer's own photo. It is the base: keep it. \(donors) are catalogue photos of one "
             + "eyewear product (\(views)): \(p.eyewear). Use them only as the reference for the eyewear; take nothing "
             + "else from them.",
-            "Change only this: put this eyewear on the customer in Image 1, seated on the nose and ears at the head "
-            + "angle the photo already has, with the small shadows a real frame would cast in this light. If the customer "
+            (pose == nil
+                ? "Change only this: put this eyewear on the customer in Image 1, seated on the nose and ears at the head angle the photo already has,"
+                : "Change only two things. 1: set the pose described below. 2: put this eyewear on the customer in Image 1, seated on the nose and ears,")
+            + " with the small shadows a real frame would cast in this light. If the customer "
             + "already wears glasses or sunglasses in Image 1, replace them with this product.",
+            pose,
             "Eyewear: the same frame shape, proportions, colour and finish, rim thickness and bridge as Image \(f)\(lens)"
             + "\(width)\(tint) Temple arms as in Image \(t): \(temple), with the same thickness, hinge, tip and "
             + "every logo or print in the same place. In this shot \(nearTemple).\(near)",
+            p.sunglasses ? nil : clearLenses,
             "Keep unchanged from Image 1: the face and every facial feature, skin tone and skin texture, expression, "
-            + "hair and hairline, any facial hair, the head position and angle, the background, the clothing, the lighting, "
-            + "the framing and the camera angle. It is the same photograph of the same person with the eyewear added. Do not "
+            + "hair and hairline, any facial hair,\(pose == nil ? " the head position and angle," : "") the background, the clothing, the lighting, "
+            + "the framing\(pose == nil ? " and the camera angle" : ""). It is the same photograph of the same person with the eyewear added. Do not "
             + "retouch, smooth, slim or restyle the person. Do not change anything else.",
-        ].joined(separator: "\n\n")
+        ].compactMap { $0 }.joined(separator: "\n\n")
     }
 
-    /// Step 2, sent with the step-1 picture as the only image.
-    public static let studioStepPrompt = [
+    /// What the customer wears in the finished picture. One rule in the prompt: the app does not know or store anyone's
+    /// gender, so the model picks from the photo (square neck for women, black round neck for men).
+    public static let outfit = "a plain black top, chosen from the person in the photo. For a woman: a fitted plain black short-sleeve top with "
+        + "a wide square neckline, its front edge straight and level a little below the collarbones, with clean square corners, wide "
+        + "shoulders and full cover of the chest; not a round neck and not thin straps. For a man, or when unsure: a plain black "
+        + "round-neck T-shirt. No logo, print or pocket"
+
+    /// Step 2. Image 1 is the step-1 picture; a side view also sends the temple photo (on grey) so the logo is not redrawn.
+    /// The colour of the person is not touched; only the scan's low-light noise goes.
+    public static func studioStepPrompt(clearLens: Bool, templePhoto: Bool) -> String { [
         "Task: edit this photo. This is a photo edit, not a new image.",
+        templePhoto ? "Image 1 is the photo to edit. Image 2 is the catalogue photo of the eyewear's temple arm: use it only to keep the arm and its logo right." : nil,
         "Change only two things: replace the background behind the person with a seamless pure white studio backdrop, "
-        + "and replace the top they are wearing with a plain dark grey crew-neck T-shirt.",
-        "Keep unchanged: the person exactly as photographed: the face and every facial feature, skin tone and skin "
-        + "texture, expression, hair and its outline, any facial hair, ears, neck and jewellery; the eyewear exactly as "
+        + "and replace the top they are wearing with \(outfit).",
+        "Keep unchanged: the person exactly as photographed: the face and every facial feature, skin tone, skin "
+        + "brightness and skin texture, expression, hair and its outline, any facial hair, ears, neck and jewellery; the eyewear exactly as "
         + "it is, with its frame, lenses, temple arms and every print on them; the head position and angle, the framing "
         + "and the camera angle; the light and shading on the face. Do not retouch, smooth, slim or restyle the person. "
         + "Do not change anything else.",
-    ].joined(separator: "\n\n")
+        "The only clean-up allowed: remove the camera's low-light grain and colour speckle. Do not change any colour, "
+        + "brightness or contrast on the person.",
+        clearLens ? clearLenses : nil,
+    ].compactMap { $0 }.joined(separator: "\n\n") }
 
     // MARK: the two calls
 
@@ -129,6 +198,8 @@ public enum MuseTryOn {
         product: Product,
         isFront: Bool,
         nearTemple: String,
+        angles: HeadAngles? = nil,
+        lookingLeft: Bool = false,
         user: String? = nil,
         pid: String? = nil,
         pose: String? = nil,
@@ -136,13 +207,15 @@ public enum MuseTryOn {
     ) async throws -> Result {
         guard let size = pixelSize(of: base) else { throw TryOnError("We couldn't read your photo. Scan again.") }
         let images = [dataURL(base), product.frontImage] + [product.threeQuarterImage].compactMap { $0 } + [product.templeImage]
-        let prompt = editPrompt(product: product, isFront: isFront, nearTemple: nearTemple)
+        let prompt = editPrompt(product: product, isFront: isFront, nearTemple: nearTemple, angles: angles, lookingLeft: lookingLeft)
 
         let one = try await client.edit(prompt: prompt, images: images, model: .muse2, width: size.width, height: size.height,
                                         exactSize: true, user: user, pid: pid, pose: pose)
         await onStep1?(one.imageData)
         try Task.checkCancellation()
-        let two = try await client.edit(prompt: studioStepPrompt, images: [dataURL(one.imageData)], model: .muse2,
+        let arm = isFront ? nil : onGrey(product.templeImage)
+        let two = try await client.edit(prompt: studioStepPrompt(clearLens: !product.sunglasses, templePhoto: arm != nil),
+                                        images: [dataURL(one.imageData)] + [arm].compactMap { $0 }, model: .muse2,
                                         width: size.width, height: size.height, exactSize: true, user: user, pid: pid, pose: pose)
         return Result(imageData: two.imageData, step1Data: one.imageData, requestIDs: [one.requestID, two.requestID],
                       usages: [one.usage, two.usage], prompt: prompt, width: size.width, height: size.height)
@@ -202,6 +275,45 @@ public enum MuseTryOn {
         ctx.interpolationQuality = .high
         ctx.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: outH))
         return ctx.makeImage()
+    }
+
+    /// The temple photo with its white surround turned mid grey (data URL in, data URL out). Sent on white, it made
+    /// the skin come out brighter. Nil when it cannot be read or has no white surround: then it is not sent.
+    static func onGrey(_ url: String) -> String? {
+        guard let comma = url.firstIndex(of: ","), url.hasPrefix("data:"),
+              let data = Data(base64Encoded: String(url[url.index(after: comma)...]), options: .ignoreUnknownCharacters),
+              let src = CGImageSourceCreateWithData(data as CFData, nil), let cg = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+        let w = cg.width, h = cg.height
+        guard w > 8, h > 8 else { return nil }
+        var px = [UInt8](repeating: 255, count: w * h * 4)
+        let out: CGImage? = px.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                      space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+            ctx.setFillColor(red: 1, green: 1, blue: 1, alpha: 1)
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))      // a see-through PNG gets the white surround too
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            let p = buf.bindMemory(to: UInt8.self)
+            func white(_ i: Int) -> Bool { 299 * Int(p[i * 4]) + 587 * Int(p[i * 4 + 1]) + 114 * Int(p[i * 4 + 2]) > 235_000 }
+            // only the white joined to the corner: a white print on the arm stays white
+            let start = 2 * w + 2
+            guard white(start) else { return nil }
+            var seen = [Bool](repeating: false, count: w * h), stack = [start]
+            seen[start] = true
+            while let i = stack.popLast() {
+                p[i * 4] = 114; p[i * 4 + 1] = 114; p[i * 4 + 2] = 114
+                let x = i % w
+                for n in [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w] where n >= 0 && n < w * h && !seen[n] {
+                    seen[n] = true
+                    if white(n) { stack.append(n) }
+                }
+            }
+            return ctx.makeImage()
+        }
+        let jpeg = NSMutableData()
+        guard let out, let dst = CGImageDestinationCreateWithData(jpeg, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dst, out, [kCGImageDestinationLossyCompressionQuality: 0.95] as CFDictionary)
+        return CGImageDestinationFinalize(dst) ? dataURL(jpeg as Data) : nil
     }
 
     /// Pixel size of encoded image data, read from its header.

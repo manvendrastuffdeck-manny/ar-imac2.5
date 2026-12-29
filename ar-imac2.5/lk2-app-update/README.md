@@ -1,96 +1,97 @@
-# LK2.0 app update: AR-iMac 2.5.4, for app build 13
+# LK2.0 app update: AR-iMac 2.5.5, for app build 20
 
-Updated 23 December 2026. This brings the LK2.0 app to the same Muse Image 2 behaviour as our test phone. The patch file `lk2-muse-2.5.4-for-build13.patch` is **not in this repo**: it carries lines of the app's own private code and this repo is public, so it is sent to the app's developer directly.
+Updated 29 December 2026. For the LK2.0 iOS developer and their coding agent. This goes on top of **build 20** (commit `72e3a9f` on `ios-v2.0`), which already has the two-step Muse route, the new scan and the library.
 
-## Why build 13 gives different pictures from the test phone
+The patch file `lk2-muse-2.5.5-for-build20.patch` is **not in this repo**: it carries lines of the app's own private code and this repo is public. It is sent to the app's developer directly.
 
-Build 13 (commit `641beeb` on `ios-v1.7`) already lists Muse Image 2, but it runs our **first** version from 18 December. The model name is the same; the way it is used is not.
+## What it fixes
 
-| | Build 13 | Test phone (this update) |
+| Seen in testing | Cause | Change |
 | --- | --- | --- |
-| Request | One call: make a new studio portrait | Two calls: add the eyewear to the customer's own photo, then change the backdrop and T-shirt |
-| Prompt | The shared Try On prompt | The two prompts in `MuseTryOn.swift` |
-| Photo Muse starts from | Square head crop, used as a loose reference | 2:3 tall scan photo (`<view>_tall.jpg`), kept as the base |
-| Picture size | 1152 x 2048 | The base photo's own size, 1024 x 1536 |
-| Head in the three views | Can differ in size and place | Same size and place |
-| Result | The face is redrawn and looks retouched | The face, hair and expression hold |
+| Side views turned too far, some with a raised chin or a lean | Muse keeps the angle of the scan photo. The scan asked for 30 degrees and accepted up to 37. Measured on two testers' side photos: 25 to 36 degrees, one with the chin up about 13 degrees | The scan takes side photos at **20 degrees** (15 to 25) with the head level. An older photo that is off is corrected in step 1 of the edit |
+| Clear lenses looked missing, like an empty rim | Clear glass on a pure white backdrop has nothing to reflect | Both prompts ask for visible glass: a faint reflection and a thin bright edge. Eyeglasses only |
+| Grain on the skin and backdrop | The scan was taken in dim light, and the edit made its noise about twice as strong | Step 2 removes low-light grain and colour speckle. It may not change any colour, brightness or contrast on the person |
+| Logo on the temple arm redrawn in step 2 | Step 2 saw only the step 1 picture | On side views, step 2 also gets the temple photo, placed on mid grey |
+| Grey T-shirt for everyone | Fixed wording | Women: black top with a wide square neck. Men, or when unsure: black round-neck T-shirt |
 
-The 2.5.3 patch was made for build 11 and **does not apply to build 13**, because both add `MuseClient.swift` and edit the same lines. Use 2.5.4.
+**The clothing rule is only words in the prompt** (`MuseTryOn.outfit`). No clothing picture is sent, and the app does not ask for, guess or store anyone's gender: the image model chooses from the photo.
+
+**There is no colour grading.** Asking for a new pose or new light in step 2 changed the skin colour, so the pose is corrected in step 1, while the room is still in the picture.
 
 ## Apply it
 
 ```sh
 cd <the LK2.0 app repo>
-git checkout ios-v1.7          # commit 641beeb, build 13
-git checkout -b muse-2.5.4
-git apply --check /path/to/lk2-muse-2.5.4-for-build13.patch      # prints nothing when it fits
-git apply /path/to/lk2-muse-2.5.4-for-build13.patch
+git checkout ios-v2.0          # commit 72e3a9f, build 20
+git checkout -b muse-2.5.5
+git apply --check /path/to/lk2-muse-2.5.5-for-build20.patch      # prints nothing when it fits
+git apply /path/to/lk2-muse-2.5.5-for-build20.patch
 ```
 
-If `ios-v1.7` has moved on since `641beeb`, use `git apply --3way` and resolve what it marks.
+If `ios-v2.0` has moved on since `72e3a9f`, use `git apply --3way` and resolve what it marks.
 
 Then, in this order:
 
 1. Check that `META_MUSE_API_KEY` is filled in `LK2/Resources/TryOn/TryOnSecrets.plist`.
 2. Build and install.
 3. Pick **Muse 2** in the model pill. A phone with a saved choice keeps its old one.
-4. **Scan the face again.** Scans made with build 13 have no tall photos. With an old scan the app falls back to the square photo and the result comes back square.
+4. **Scan the face again, in good light.** The 20 degree side photos only exist after a new scan. With an old scan the app corrects the pose, but the result is less exact: 23 to 29 degrees in our test.
 
-No project file change is needed: the new Swift files are picked up on their own.
+Pictures made before this update are made again, because the recipe name changed.
 
-## Check that it is really the new route
+## Check that it works
 
-- The picture is 1024 x 1536 with a white backdrop and a dark grey T-shirt, in the same pose as the scan photo.
-- `tryon-usage.jsonl` has **two** lines per view with `backend: "meta"`. One line per view means the old route is still running.
-- The try-on's `manifest.json` has a `recipe` ending in `+muse-edit2`, and each view's prompt starts with "Task: edit Image 1."
+- In a new scan, the side photos are taken at a small turn. Both eyes and both lenses are fully visible.
+- The picture is 1024 x 1536, white backdrop, black top: square neck for a woman, round neck for a man.
+- `manifest.json` has a `recipe` that starts with `ar-imac2.3.p2` and ends with `+muse-edit3`.
+- `tryon-usage.jsonl` has two lines per view with `backend: "meta"`.
 
 ## Paste to your coding agent
 
 ```text
-Our app is on ios-v1.7 build 13 and its Muse Image 2 results differ from the AR-iMac test phone. Read
-ar-imac2.5/lk2-app-update/README.md in the ar-imac2.5 repo, then apply lk2-muse-2.5.4-for-build13.patch (I will give
-you the file) on a new branch. Do not mix in the 2.5.3 patch or the older single-call .meta route in TryOnRouter.
-Do not change the prompts in MuseTryOn.swift. Never commit API keys. Build for a device, then run the three checks in
-"Check that it is really the new route" and tell me the result of each.
+Our app is on ios-v2.0 build 20. Read ar-imac2.5/lk2-app-update/README.md in the ar-imac2.5 repo, then apply
+lk2-muse-2.5.5-for-build20.patch (I will give you the file) on a new branch. Do not change the prompts in
+MuseTryOn.swift. Never commit API keys. Build for a device, then run the checks in "Check that it works" and tell me
+the result of each.
 ```
 
-## What the patch contains
+## What the patch changes
 
-14 files, all under `LK2/Features/TryOn/` except the test PID list.
+Eight files in `LK2/Features/TryOn/`. No new files and no project file change.
 
-| Kind | Files |
+| File | Change |
 | --- | --- |
-| New | `MuseTryOn`, `TryOnSheet`, `TryOnLibrary`, `TryOnLibraryView`, `TryOnLibraryButton` |
-| Changed | `MuseClient` (now Muse Image 2 only), `TryOnTypes`, `TryOnProvider`, `TryOnImages`, `TryOnStore`, `TryOnSlide`, `FaceCaptureSession`, `FaceCaptureView` |
-| Data | `Resources/TryOn/tryon_pids.json` (169 test PIDs: id, brand, type, colour, shape, rim) |
+| `MuseTryOn` | Pose correction, lens wording, clothing rule, step 2 clean-up, temple photo on grey in step 2. The same file is in [`../swift/`](../swift/MuseTryOn.swift) |
+| `TryOnTypes` | `sideYaw` 30 to 20, tolerance 5; chin limit 9 and lean limit 6 degrees; new recipe name; the scan stores chin and lean angles |
+| `FaceCaptureSession` | The shutter uses those limits and records the angles |
+| `TryOnImages`, `TryOnStore` | Pass the scan's angles to the edit |
+| `TryOnQC` | A side view that is turned too far fails the check and is tried once more |
+| `TryOnPrompt` | Clothing words for GPT Image, MAI and one-photo side views |
+| `FaceCaptureView` | A comment |
 
-Not touched: `ImageModelPicker`, the settings files, `TryOnPrompt`, `PromptPack`, `OpenAIClient`, `OpenRouterClient`, `StyleStore`, `FacePrep`, the widget, the project file.
-
-## What is new since 2.5.1
-
-1. **Product photos on the library sheet.** Each sheet has three rows: the customer's photos, the catalogue photos that were sent (front, three-quarter, temple side), the try-on pictures. The time is shown for every view.
-2. **Muse Image 2 is the default model** on a fresh install (`ImageModel.fallback` and the Settings default). A phone with a saved choice keeps it.
-3. **Side photos stay at a 30 degree turn** (`TryOnConfig.sideYaw`), the same scan experience as before. We tried 55 degrees for a near-profile on 22 December: the temple showed well, but the pose of the result was worse (we rate it 3 of 5 at 55 against 4 of 5 at 30), so it is back at 30. The pose line in the GPT and MAI prompt now reads the number from `sideYaw`; at 30 its text is the same as before.
-4. **One frame for all three views.** The tall photo Muse edits used to be cut from each photo's own face box, so the head could be larger and off-centre in the side pictures. It is now cut around the tracked head (`MuseTryOn.tallCrop(_:head:)`, anchor and distance from ARKit in `FaceCaptureSession`): the same head size (every photo scaled as if taken from 36 cm), the head's middle on the centre line and 40% down, always exactly 1024 × 1536. The scan's distance window moved from 30–48 cm to 36–50 cm so the shoulders stay in. This distance change applies to every model; the square scan photos are still made the same way.
-5. **Full record for test rounds.** Each library entry now also keeps the run's `manifest.json` (prompts, quality checks, timings, request ids), the scan's `scan.json` (turn angles, distance, face width), the square scan photos, the picture after the first Muse request (`step1_<view>.jpg`) and `device.json` (app build, phone model, system). Every view that ends, also a failed one with its error text, adds a line to `library/events.jsonl`. The share menu of an entry has "Share the full record (zip)" and the library menu has "Export everything (zip)"; one try-on is about 5 MB.
-6. **Test PIDs.** A "Test PIDs" button in the library lists the 169 PIDs of our test set, searchable, and opens any other PID typed as a number. It opens the product through the app's own link (`lk2://product/<pid>`), so nothing new is fetched in a new way.
+**This also reaches GPT Image and MAI:** they get the 20 degree side photos, the new clothing words and new cache folders.
 
 ## What was checked
 
-This patch, 23 December 2026, on build 13 (`641beeb`):
+29 December 2026:
 
-- It applies cleanly, and the patched app compiles (Release, unsigned, Xcode 27.3).
-- Its try-on code is the same as the test phone's, except that the single-call path keeps build 13's resend after the app was in the background.
-
-The same code on the test phone (iPhone 15 Pro, on top of build 11), 22 and 23 December 2026:
-
-- 85 views were logged on the new route: 84 finished, 1 failed because the network connection was lost.
-- Scans at the 30 degree turn with the one-frame crop gave 1024 x 1536 pictures in all three views.
+- The patch applies to a clean `72e3a9f`, and the patched app compiles (Release, unsigned).
+- The same changes are installed and open on our test phone (iPhone 15 Pro).
+- **Pose, lens, grain and logo:** nine live pictures through the Swift code, from older scans at 26 to 38 degrees. All nine passed by eye. Side views came out at 23 to 29 degrees.
+- **Clothing:** step 2 on the front photos of 50 people, 25 women and 25 men. All 50 got the right top.
 
 Not checked:
 
-- **The patched build 13 has not been run on a phone.** It was compiled only.
-- GPT Image and MAI in the patched app.
-- Style pictures with Muse picked.
+- **A try-on from a new 20 degree scan.** All tests used older scans.
+- GPT Image and MAI with the new clothing words and the new angle.
+- Side views from one uploaded photo.
 
-Known limits: with one uploaded photo there is no side photo to edit, so the left and right views are new pictures by Muse on a grey wall. Skin can look harsher than in the scan; a softer second step is being tested and is not in this patch.
+Known limits:
+
+- Skin can come out a little lighter than in a dim scan.
+- Things held in the hand, such as a phone, can stay in the picture.
+- The scan still accepts dim light (from 250 lumens). A brighter room gives a cleaner picture.
+
+## Older builds
+
+Build 13 (`641beeb`) and build 11 need the earlier changes first. The simplest way is to move to build 20 and then apply this patch.
