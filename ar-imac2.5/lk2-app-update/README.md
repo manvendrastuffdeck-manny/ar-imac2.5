@@ -1,34 +1,48 @@
-# LK2.0 app update: AR-iMac 2.5.6, for app build 20
+# LK2.0 app update: AR-iMac 2.5.10, for app build 20
 
 Updated 29 December 2026. For the LK2.0 iOS developer and their coding agent. This goes on top of **build 20** (commit `72e3a9f` on `ios-v2.0`), which already has the two-step Muse route, the new scan and the library.
 
-The patch file `lk2-muse-2.5.6-for-build20.patch` is **not in this repo**: it carries lines of the app's own private code and this repo is public. It is sent to the app's developer directly.
+The patch file `lk2-muse-2.5.10-for-build20.patch` is **not in this repo**: it carries lines of the app's own private code and this repo is public. It is sent to the app's developer directly.
+
+**This replaces the 2.5.5 and 2.5.6 updates.** If either patch was applied, start again from a clean `72e3a9f`: this patch does not go on top of them.
+
+## What changed
+
+Build 20 edits the scan photo twice: eyewear first, then the white backdrop and the top. Its faces look real, so its prompts are kept. The update runs the same two edits in the other order and adds a pose lock.
+
+| Step | When | Images sent | What it changes |
+| --- | --- | --- | --- |
+| Studio picture | Once per scan and view, started right after the scan | This view's scan photo | White backdrop, dark grey top, the locked pose. No eyewear |
+| Eyewear | Once per product and view | The studio picture, then the catalogue photos (front, three-quarter, temple) | Adds the eyewear. Nothing else |
+
+So a product needs one call per view, about 10 seconds, when the studio picture is already there.
 
 ## What it fixes
 
 | Seen in testing | Cause | Change |
 | --- | --- | --- |
-| Side views turned too far, some with a raised chin or a lean | Muse keeps the angle of the scan photo. The scan asked for 30 degrees and accepted up to 37. Measured on two testers' side photos: 25 to 36 degrees, one with the chin up about 13 degrees | The scan takes side photos at **20 degrees** (15 to 25) with the head level. An older photo that is off is corrected in step 1 of the edit |
-| Clear lenses looked missing, like an empty rim | Clear glass on a pure white backdrop has nothing to reflect | Both prompts ask for visible glass: a faint reflection and a thin bright edge. Eyeglasses only |
-| Grain on the skin and backdrop | The scan was taken in dim light, and the edit made its noise about twice as strong | Step 2 removes low-light grain and colour speckle. It may not change any colour, brightness or contrast on the person |
-| Logo on the temple arm redrawn in step 2 | Step 2 saw only the step 1 picture | On side views, step 2 also gets the temple photo, placed on mid grey |
-| Skin redder than in the scan, by a different amount in each view | Step 2 recolours the skin even when the prompt forbids it. Strength of the skin colour on one scan: 24 in the photos and after step 1, then 30, 26 and 29 after step 2 | After step 2 the app copies the skin colour back from the customer's own photo (`MuseTryOn.holdSkin`). It runs on the phone, with no extra call |
-| Grey T-shirt for everyone | Fixed wording | Women: black top with a wide square neck. Men, or when unsure: black round-neck T-shirt |
+| Side views turned too far, some with a lean or a raised chin | Muse keeps the angle of the photo it edits | The studio step sets the pose in words: front straight, sides at about 20 degrees, head upright. When face tracking measured a turn under 14 or over 25.5 degrees, one more sentence says so |
+| The end of the temple arm drawn across the outside of the ear | The eyewear prompt asked for the arm "from the hinge to the tip", so the model drew the tip, in about 1 of 6 side views | Side views no longer name the tip. The arm is copied "from the hinge to the ear", and one line says the rest is behind the ear |
+| The scan made people tilt the phone and wait | The scan only fired inside narrow angle limits | Wide limits: front within 12 degrees, sides from 12 to 38, chin 20, lean 15, a 0.2 s hold. The finished pose now comes from the prompt, not from the scan |
+| Smear and grain on the skin | The scan photo was a video frame, which is smeared in room light | The scan takes a full still from the camera when one arrives in time (3024 x 4032 on the test phone). The video frames are the fallback |
+| Skin colour different in each view | Each edit recolours the skin a little, by a different amount | On the phone, with no extra call: every studio picture takes the skin colour of the front scan photo (`matchSkin`), and it is copied back after the eyewear step (`holdSkin`) |
+| The same grey crew-neck for everyone | Fixed wording | A dark grey top: a wide square neckline for a woman, a round neck for a man |
+
+**The top stays dark grey.** With a black top the face came out less natural.
+
+**Keep the prompts short.** The 2.5.5 to 2.5.8 test builds added lens and grain wording, long pose and skin lists, new framing, new light and a black top. With those the model redrew the face and the pictures looked made up. All of it is removed. Do not add it back.
 
 **The clothing rule is only words in the prompt** (`MuseTryOn.outfit`). No clothing picture is sent, and the app does not ask for, guess or store anyone's gender: the image model chooses from the photo.
-
-**There is no colour grading.** Asking for a new pose or new light in step 2 changed the skin colour, so the pose is corrected in step 1, while the room is still in the picture.
-
-**How the skin colour is held.** `holdSkin` measures the colour difference on the face, smooths it, and moves only that. It does not bring back pixels, grain or the room. Clothes in the photo do not tint the neck, and tinted lenses keep their colour. If no face is found, the picture is left as it is.
 
 ## Apply it
 
 ```sh
 cd <the LK2.0 app repo>
 git checkout ios-v2.0          # commit 72e3a9f, build 20
-git checkout -b muse-2.5.6
-git apply --check /path/to/lk2-muse-2.5.6-for-build20.patch      # prints nothing when it fits
-git apply /path/to/lk2-muse-2.5.6-for-build20.patch
+git checkout -b muse-2.5.10
+git apply --check /path/to/lk2-muse-2.5.10-for-build20.patch      # prints nothing when it fits
+git apply /path/to/lk2-muse-2.5.10-for-build20.patch
+git diff --stat                                                   # 9 files changed
 ```
 
 If `ios-v2.0` has moved on since `72e3a9f`, use `git apply --3way` and resolve what it marks.
@@ -38,64 +52,81 @@ Then, in this order:
 1. Check that `META_MUSE_API_KEY` is filled in `LK2/Resources/TryOn/TryOnSecrets.plist`.
 2. Build and install.
 3. Pick **Muse 2** in the model pill. A phone with a saved choice keeps its old one.
-4. **Scan the face again, in good light.** The 20 degree side photos only exist after a new scan. With an old scan the app corrects the pose, but the result is less exact: 23 to 29 degrees in our test.
+4. **Scan the face again.** A new scan gives the still photos. An older scan also works: its studio pictures are made when the first product is opened.
 
 Pictures made before this update are made again, because the recipe name changed.
 
 ## Check that it works
 
-- In a new scan, the side photos are taken at a small turn. Both eyes and both lenses are fully visible.
-- The picture is 1024 x 1536, white backdrop, black top: square neck for a woman, round neck for a man.
-- The skin has the same colour as in the scan photo, in all three views.
-- `manifest.json` has a `recipe` that starts with `ar-imac2.3.p2` and ends with `+muse-edit4`.
-- `tryon-usage.jsonl` has two lines per view with `backend: "meta"`.
+```sh
+grep -c "muse-studio4" LK2/Features/TryOn/TryOnTypes.swift                  # 1
+grep -c "Draw nothing of the" LK2/Features/TryOn/MuseTryOn.swift            # 1
+grep -c "from the hinge to the tip" LK2/Features/TryOn/MuseTryOn.swift      # 0
+diff LK2/Features/TryOn/MuseTryOn.swift <ar-imac2.5 repo>/ar-imac2.5/swift/MuseTryOn.swift    # prints nothing
+```
+
+On the phone, with Muse 2 picked:
+
+- After a new scan, the scan folder gets `front_studio3.jpg`, `left_studio3.jpg` and `right_studio3.jpg` within about 20 seconds: the customer on a white backdrop in a dark grey top, without eyewear.
+- `scan.json` has `metrics.photo` with a value like `still 3024x4032` for each view. `video ...` means the camera gave no still in time.
+- A try-on picture is 1024 x 1536: white backdrop, dark grey top, square neck for a woman, round neck for a man.
+- The front view looks straight at the camera. Each side view is turned about 20 degrees, with the head upright and both eyes visible.
+- In the side views the temple arm stops at the top of the ear. Nothing of the eyewear lies across the ear.
+- The skin has the same colour in all three views.
+- `manifest.json` has a `recipe` that starts with `ar-imac2.3.p2` and ends with `+muse-studio4`.
+- `tryon-usage.jsonl` gets three lines with `backend: "meta"` after the scan (more when a studio picture was tried again), then one line per view.
 
 ## Paste to your coding agent
 
 ```text
-Our app is on ios-v2.0 build 20. Read ar-imac2.5/lk2-app-update/README.md in the ar-imac2.5 repo, then apply
-lk2-muse-2.5.6-for-build20.patch (I will give you the file) on a new branch. Do not change the prompts in
-MuseTryOn.swift. Never commit API keys. Build for a device, then run the checks in "Check that it works" and tell me
-the result of each.
+Our app is on ios-v2.0 build 20 (72e3a9f). Read ar-imac2.5/lk2-app-update/README.md in the ar-imac2.5 repo, then apply
+lk2-muse-2.5.10-for-build20.patch (I will give you the file) on a new branch from a clean 72e3a9f. Do not change the
+prompts in MuseTryOn.swift. Never commit API keys. Build for a device, then run the checks in "Check that it works"
+and tell me the result of each.
 ```
 
 ## What the patch changes
 
-Eight files in `LK2/Features/TryOn/`. No new files and no project file change.
+Nine files in `LK2/Features/TryOn/`. No new files and no project file change. `MuseClient` and `TryOnPrompt` stay as they are in build 20.
 
 | File | Change |
 | --- | --- |
-| `MuseTryOn` | Pose correction, lens wording, clothing rule, step 2 clean-up, skin colour hold, temple photo on grey in step 2. The same file is in [`../swift/`](../swift/MuseTryOn.swift) |
-| `TryOnTypes` | `sideYaw` 30 to 20, tolerance 5; chin limit 9 and lean limit 6 degrees; new recipe name; the scan stores chin and lean angles |
-| `FaceCaptureSession` | The shutter uses those limits and records the angles |
-| `TryOnImages`, `TryOnStore` | Pass the scan's angles to the edit |
+| `MuseTryOn` | Rewritten: the studio step with the top and the pose, the eyewear step with the ear wording, and the two skin colour functions. The same file is in [`../swift/`](../swift/MuseTryOn.swift) |
+| `TryOnStore` | Makes and keeps the three studio pictures of a scan. A try-on is one eyewear call on the studio picture |
+| `TryOnImages` | `museTryOn` becomes `muse { }`: the key, the background time, the usage log, and one resend when the phone was locked during a call |
+| `TryOnTypes` | `sideYaw` 30 to 20, the scan limits, the new recipe name. The scan stores chin and lean angles and where each photo came from |
+| `FaceCaptureSession` | The wide limits, the shorter hold, the full still photo |
+| `FacePrep` | `still(_:like:)` turns and cuts the camera still so it shows what the video frame shows |
 | `TryOnQC` | A side view that is turned too far fails the check and is tried once more |
-| `TryOnPrompt` | Clothing words for GPT Image, MAI and one-photo side views |
+| `TryOnSlide` | The waiting text says "Usually under a minute" |
 | `FaceCaptureView` | A comment |
 
-**This also reaches GPT Image and MAI:** they get the 20 degree side photos, the new clothing words and new cache folders.
+**This also reaches GPT Image and MAI.** They get the new scan photos, their prompt asks for a 20 degree turn instead of 30, and their pictures are made again once. Their other wording is unchanged.
 
 ## What was checked
 
 29 December 2026:
 
 - The patch applies to a clean `72e3a9f`, and the patched app compiles (Release, unsigned).
-- **Skin colour:** 37 earlier try-ons from 13 scans and 50 customer photos, before and after, checked by eye. On the 50, the average colour gap to the photo went from 10.0 to 0.5.
-- **A new 20 degree scan:** six live pictures of one person with two products through the final Swift code. Skin colour within about 2 points of the photo in all six.
-- **Pose, lens, grain and logo:** nine live pictures through the Swift code, from older scans at 26 to 38 degrees. All nine passed by eye. Side views came out at 23 to 29 degrees.
-- **Clothing:** step 2 on the front photos of 50 people, 25 women and 25 men. All 50 got the right top.
+- **Prompts:** the app's front-view eyewear prompt is build 20's, word for word. The side-view prompt differs only by the ear wording.
+- **Pose, top and skin:** 45 live pictures from 15 saved scans through the app's Swift code. Front views were within about 5 degrees of straight. Side views were turned 12 to 34 degrees, 21 in the middle; 44 of 45 were inside the app's limit. All 15 people got the right top (5 women, 10 men). The skin colour gap between a person's three views was 1 to 5 points with the hold, and 4 to 10 without it.
+- **Temple arm over the ear:** judged by eye on crops of the ear. Old wording: 3 of 17 side views. New wording: 0 of 78 (one scan 38 times, ten other people 40 times).
+- **On an iPhone:** 2.5.10 was built and installed, and its pictures were accepted after a check by eye.
 
 Not checked:
 
-- New 20 degree scans of more than one person.
-- GPT Image and MAI with the new clothing words and the new angle.
-- Side views from one uploaded photo.
+- A side view made from a front-only upload. The studio step then has to turn the head.
+- GPT Image and MAI in the patched build.
+- Style pictures on Muse.
 
 Known limits:
 
-- The skin now looks as it does in the photo, so a dark or badly lit photo gives a dark face on the white backdrop. Scan in good light.
-- Things held in the hand, such as a phone, can stay in the picture.
-- The scan still accepts dim light (from 250 lumens). A brighter room gives a cleaner picture.
+- **The ear fix is wording, so it cannot be a guarantee.** There is no automatic check for an arm drawn on the ear. One was tried and dropped: it could not tell a thick temple arm from the fault.
+- A coloured temple tip is hidden in side views, because the arm ends at the ear.
+- Clear lenses on the white backdrop can look like an empty rim. The wording that made the glass visible was removed with the rest.
+- The skin looks as it does in the photo, so a dark photo gives a dark face. Scan in good light.
+- In the 45 pictures, one kept a decoration from the room behind the person, one changed tied-back hair, and one head leaned slightly.
+- A product opened right after the scan waits for the studio picture, about 10 seconds more.
 
 ## Older builds
 
