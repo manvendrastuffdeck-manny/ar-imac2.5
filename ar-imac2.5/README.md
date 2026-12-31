@@ -1,8 +1,10 @@
-# AR-iMac 2.5.10: Muse Image 2 edit route and a try-on library for LK2.0
+# AR-iMac 2.5.11: Muse Image 2 edit route and a try-on library for LK2.0
 
-For the **LK2.0** iOS developer and their coding agent. Updated 29 December 2026.
+For the **LK2.0** iOS developer and their coding agent. Updated 31 December 2026.
 
-> **Update, 2.5.10 (29 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** App build 20 already has Parts A and B below. The update keeps build 20's prompts and runs its two edits in the other order: a studio picture of the customer once per scan (white backdrop, dark grey top, locked pose), then one eyewear edit per product. It also stops the temple arm being drawn over the ear, makes the scan easier, and holds the skin colour in every view. It replaces 2.5.5 and 2.5.6. It is one patch for build 20, sent to the app's developer directly. The steps below explain each part for an app that has none of it. Where they differ from the patch, the patch is right.
+> **Update, 2.5.11 (31 December 2026): read [`lk2-app-update/`](lk2-app-update/) first.** It adds a finish on the phone for Muse pictures (smooth skin with no grain, a little warmer, a touch of blush; the face and the eyewear untouched), a mirror screen before the scan, a slower scan, a 1,000-product catalogue and a fourth model choice. It is one patch for build 20 and replaces 2.5.10.
+>
+> **2.5.10 (29 December 2026):** App build 20 already has Parts A and B below. The update keeps build 20's prompts and runs its two edits in the other order: a studio picture of the customer once per scan (white backdrop, dark grey top, locked pose), then one eyewear edit per product. It also stops the temple arm being drawn over the ear, makes the scan easier, and holds the skin colour in every view. It replaces 2.5.5 and 2.5.6. It is one patch for build 20, sent to the app's developer directly. The steps below explain each part for an app that has none of it. Where they differ from the patch, the patch is right.
 
 This push adds two things to the app:
 
@@ -21,7 +23,7 @@ Paste this into Claude Code inside the LK2.0 iOS repo:
 
 ```text
 Fetch the ar-imac2.5 repository (branch main, the link you were sent) and read ar-imac2.5/README.md in full.
-Wire AR-iMac 2.5.10 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
+Wire AR-iMac 2.5.11 into this LK2.0 iOS project by following its Part A (Muse Image 2 edit route) and Part B
 (try-on library) step by step, then run the checks in Part C.
 
 Rules:
@@ -43,7 +45,7 @@ Rules:
 | File | What it is |
 |---|---|
 | [`MuseClient.swift`](swift/MuseClient.swift) | Meta Model API client, `POST https://api.meta.ai/v1/images/edits`, Muse Image 2 only. Tags images as `@ImageN`, asks for an exact pixel size, retries once on 429/5xx. |
-| [`MuseTryOn.swift`](swift/MuseTryOn.swift) | **New.** The two edits (studio picture, then eyewear): both prompts, both calls, the skin colour hold, and the 2:3 base-photo crop. |
+| [`MuseTryOn.swift`](swift/MuseTryOn.swift) | **New.** The two edits (studio picture, then eyewear): both prompts, both calls, the skin colour hold, the 2:3 base-photo crop, and (2.5.11) the skin finish `finish(picture:studio:)`. |
 | [`TryOnSheet.swift`](swift/TryOnSheet.swift) | **New.** Draws the result sheet with Core Graphics. |
 | [`TryOnLibrary.swift`](swift/TryOnLibrary.swift) | **New.** Stores the sheets and pictures on the phone and saves sheets to Photos. |
 | [`TryOnLibraryView.swift`](swift/TryOnLibraryView.swift) | **New.** The library screen (SwiftUI). |

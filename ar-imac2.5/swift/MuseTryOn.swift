@@ -4,7 +4,7 @@ import ImageIO
 import Vision
 import simd
 
-// Try On with Meta Muse Image 2 (AR-iMac 2.5.10, 29 Dec 2026).
+// Try On with Meta Muse Image 2 (AR-iMac 2.5.11, 31 Dec 2026).
 //
 // The edit route of AR-iMac 2.5.1 (the natural results of 22 and 23 Dec), with its two edits in the other order, so the pose
 // is set before the eyewear goes on:
@@ -18,6 +18,8 @@ import simd
 // new light, a black top. With all of that the model redrew the face and the pictures looked made up. Keep these prompts
 // short. The top is dark grey on purpose: with a black top the face does not come out natural.
 // Pictures go from call to call as JPEG, as in 2.5.1. The skin colour is held on the phone, with no extra call.
+// 2.5.11: `finish` softens the grain on the skin and adds a little warmth and blush (the Ideogram look), on the phone, never on
+// the eyewear, eyes or brows. `Finish.on = false` turns it off.
 //
 // Cost: $0.03 per scan, then $0.01 a view. Each call takes about 10 s; the three studio pictures start right after the scan.
 //
@@ -169,7 +171,8 @@ public enum MuseTryOn {
         let prompt = eyewearPrompt(product: product, isFront: isFront, nearTemple: nearTemple)
         let out = try await client.edit(prompt: prompt, images: images, width: width, height: height, exactSize: true,
                                         user: user, pid: pid, pose: pose)
-        return Picture(imageData: holdSkin(picture: out.imageData, studio: studio), requestID: out.requestID, usage: out.usage, prompt: prompt)
+        let held = holdSkin(picture: out.imageData, studio: studio)
+        return Picture(imageData: finish(picture: held, studio: studio), requestID: out.requestID, usage: out.usage, prompt: prompt)
     }
 
     // MARK: the tall photo
@@ -319,6 +322,143 @@ public enum MuseTryOn {
             }
         }
         return encode(px, w, h, png: picture.starts(with: [0x89, 0x50, 0x4E, 0x47])) ?? picture
+    }
+
+    // MARK: finish (2.5.11)
+
+    /// The finish's strength. Measured on 18 phone views (31 Dec 2026): Muse skin had about 25% more fine grain than the
+    /// Ideogram endpoint's, 3.5 less red (a*) and 2 to 4 darker (L*). These numbers bring it most of the way there.
+    public enum Finish {
+        /// Share of the finest grain (detail under a 3 x box blur of radius 1) and of the next band (radius 1 -> 2) taken off the skin.
+        public static var fine: Float = 0.8, mid: Float = 0.5
+        /// Skin colour: L* + light (less on light skin, none from L* 68 up), a* x red, b* x yellow, plus blush a* on the cheeks.
+        public static var light: Float = 4, red: Float = 1.25, yellow: Float = 1.06, blush: Float = 1
+        public static var on = true
+    }
+
+    /// Softens the grain on the skin and gives it a little warmth and blush, like the Ideogram look. Only the face (forehead
+    /// included) and the neck under it are touched, and only skin there: never the eyewear (everything the eyewear edit changed
+    /// against `studio`, with a margin around frame lines), the eyes, the brows, hair, beard, the top or the backdrop.
+    /// Unchanged when no face is found. Prototype and numbers: open-source-testing/comfyui/muse-finish/.
+    public static func finish(picture: Data, studio: Data) -> Data {
+        guard Finish.on, let size = pixelSize(of: picture), var px = rgba(picture, size.width, size.height),
+              let cg = image(px, size.width, size.height), let parts = faceParts(cg, size.width, size.height) else { return picture }
+        let w = size.width, h = size.height, n = w * h
+        var lab0 = [SIMD3<Float>](repeating: .zero, count: n)
+        for i in 0..<n { lab0[i] = lab(px, i) }
+
+        // this face's skin colour
+        let fw = parts.faceWidth, chin = parts.jaw.map(\.y).max() ?? 0
+        let x0 = w / 4, x1 = 3 * w / 4, y0 = max(0, Int(parts.browY - 0.2 * fw)), y1 = min(h, Int(parts.browY + 0.7 * fw))
+        guard y1 > y0 else { return picture }
+        var sample: [SIMD3<Float>] = []
+        for y in Swift.stride(from: y0, to: y1, by: 2) { for x in Swift.stride(from: x0, to: x1, by: 2) where skin(lab0[y * w + x]) { sample.append(lab0[y * w + x]) } }
+        guard sample.count > 125 else { return picture }
+        let now = median(sample), chroma = max(12, (now.y * now.y + now.z * now.z).squareRoot())
+
+        // the eyewear, on a 4 x smaller grid: what the edit changed that is not this skin, grown about 16 px
+        let step = 4, sw = w / step, sh = h / step
+        guard sw > 32, sh > 32, let p2 = rgba(picture, sw, sh), let p1 = rgba(studio, sw, sh) else { return picture }
+        let l2 = (0..<(sw * sh)).map { lab(p2, $0) }, l1 = (0..<(sw * sh)).map { lab(p1, $0) }
+        let both = (0..<(sw * sh)).filter { skin(l1[$0]) && skin(l2[$0]) }
+        guard both.count > 50 else { return picture }
+        let usual = median(both.map { l1[$0] - l2[$0] })
+        var wear = (0..<(sw * sh)).map { i -> Float in simd_length(l2[i] + usual - l1[i]) > 10 && simd_length(l2[i] - now) > 12 ? 1 : 0 }
+        wear = blur(near(near(wear, sw, sh, max), sw, sh, max), sw, sh, 1)
+
+        // eyes and brows keep their detail; the face and the neck are the only places touched
+        let feat = blur(mask(w, h) { ctx in
+            ctx.setLineWidth(14); ctx.setLineJoin(.round)
+            for p in parts.eyesAndBrows where p.count > 2 { ctx.addLines(between: p); ctx.closePath(); ctx.drawPath(using: .fillStroke) }
+        }, w, h, 4)
+        let xl = parts.jaw.map(\.x).min() ?? 0, xr = parts.jaw.map(\.x).max() ?? 0, lift = chin - parts.browY
+        let place = blur(mask(w, h) { ctx in
+            var outline = parts.jaw.first!.x < parts.jaw.last!.x ? parts.jaw : parts.jaw.reversed()
+            for k in (0...14).reversed() {      // an arch over the brows, right to left
+                let x = xl + (xr - xl) * CGFloat(k) / 14, t = (x - (xl + xr) / 2) / max((xr - xl) / 2, 1)
+                outline.append(CGPoint(x: x, y: parts.browY - 0.45 * lift * max(0, 1 - t * t).squareRoot()))
+            }
+            ctx.addLines(between: outline); ctx.closePath(); ctx.fillPath()
+            ctx.fill(CGRect(x: xl - 0.25 * fw, y: chin - 0.15 * fw, width: xr - xl + 0.5 * fw, height: CGFloat(h)))
+        }, w, h, max(3, Int(0.05 * fw)))
+        var blushAt = [Float](repeating: 0, count: n)
+        let r2 = Float(2 * pow(0.16 * fw, 2))
+        for c in parts.cheeks {
+            for y in max(0, Int(c.y - 0.5 * fw))..<min(h, Int(c.y + 0.5 * fw)) { for x in max(0, Int(c.x - 0.5 * fw))..<min(w, Int(c.x + 0.5 * fw)) {
+                let d = Float((CGFloat(x) - c.x) * (CGFloat(x) - c.x) + (CGFloat(y) - c.y) * (CGFloat(y) - c.y))
+                blushAt[y * w + x] = max(blushAt[y * w + x], expf(-d / r2))
+            } }
+        }
+
+        // how much each pixel takes: skin, outside the eyewear, inside the face and neck, and not much darker than this skin
+        var ms = [Float](repeating: 0, count: n), mc = [Float](repeating: 0, count: n)
+        for y in 0..<h {
+            let fy = min(max((Float(y) + 0.5) / Float(step) - 0.5, 0), Float(sh - 1)), gy0 = Int(fy), gy1 = min(gy0 + 1, sh - 1), ty = fy - Float(gy0)
+            for x in 0..<w {
+                let i = y * w + x, v = lab0[i]
+                let k = warmth(v, chroma)
+                guard k > 0, place[i] > 0 else { continue }
+                let fx = min(max((Float(x) + 0.5) / Float(step) - 0.5, 0), Float(sw - 1)), gx0 = Int(fx), gx1 = min(gx0 + 1, sw - 1), tx = fx - Float(gx0)
+                let e = (wear[gy0 * sw + gx0] * (1 - tx) + wear[gy0 * sw + gx1] * tx) * (1 - ty) + (wear[gy1 * sw + gx0] * (1 - tx) + wear[gy1 * sw + gx1] * tx) * ty
+                let t = min(max((v.x - (now.x - 26)) / 12, 0), 1)
+                let c = k * max(0, 1 - e) * place[i] * t * t * (3 - 2 * t)
+                mc[i] = c; ms[i] = c * (1 - min(feat[i], 1))
+            }
+        }
+
+        // 1 grain: take part of the two finest bands off
+        for ch in 0..<3 {
+            let f = (0..<n).map { Float(px[$0 * 4 + ch]) }
+            let g1 = blur(f, w, h, 1), g2 = blur(f, w, h, 2)
+            for i in 0..<n where ms[i] > 0 {
+                let o = f[i] - ms[i] * (Finish.fine * (f[i] - g1[i]) + Finish.mid * (g1[i] - g2[i]))
+                px[i * 4 + ch] = UInt8(min(max(o.rounded(), 0), 255))
+            }
+        }
+        // 2 colour: a little light, warmth and blush
+        let up = Finish.light * min(max((68 - now.x) / 14, 0), 1)
+        for i in 0..<n where mc[i] > 0 {
+            let v = lab(px, i), c = mc[i]
+            let o = rgb(SIMD3(v.x + up * c, v.y * (1 + (Finish.red - 1) * c) + Finish.blush * blushAt[i] * c, v.z * (1 + (Finish.yellow - 1) * c)))
+            px[i * 4] = o.x; px[i * 4 + 1] = o.y; px[i * 4 + 2] = o.z
+        }
+        return encode(px, w, h, png: picture.starts(with: [0x89, 0x50, 0x4E, 0x47])) ?? picture
+    }
+
+    /// Face parts in pixels, y from the top: eye and brow outlines, the jaw line (ear to ear through the chin), the brow
+    /// height, two cheek points and the face width.
+    private struct FaceParts { var eyesAndBrows: [[CGPoint]]; var jaw: [CGPoint]; var browY: CGFloat; var cheeks: [CGPoint]; var faceWidth: CGFloat }
+    private static func faceParts(_ cg: CGImage, _ w: Int, _ h: Int) -> FaceParts? {
+        let ask = VNDetectFaceLandmarksRequest()
+        try? VNImageRequestHandler(cgImage: cg).perform([ask])
+        guard let f = ask.results?.max(by: { $0.boundingBox.width < $1.boundingBox.width }), let lm = f.landmarks,
+              let jaw0 = lm.faceContour, let le = lm.leftEye, let re = lm.rightEye, let lb = lm.leftEyebrow, let rb = lm.rightEyebrow,
+              let lips = lm.outerLips else { return nil }
+        let size = CGSize(width: w, height: h)
+        func pts(_ r: VNFaceLandmarkRegion2D) -> [CGPoint] { r.pointsInImage(imageSize: size).map { CGPoint(x: $0.x, y: CGFloat(h) - $0.y) } }
+        let jaw = pts(jaw0), eyes = [pts(le), pts(re)], brows = [pts(lb), pts(rb)], mouth = pts(lips)
+        guard jaw.count > 4, let ml = mouth.min(by: { $0.x < $1.x }), let mr = mouth.max(by: { $0.x < $1.x }) else { return nil }
+        let fw = (jaw.map(\.x).max() ?? 0) - (jaw.map(\.x).min() ?? 0)
+        func mid(_ p: [CGPoint]) -> CGPoint { CGPoint(x: p.map(\.x).reduce(0, +) / CGFloat(p.count), y: p.map(\.y).reduce(0, +) / CGFloat(p.count)) }
+        let el = mid(eyes[0]), er = mid(eyes[1])
+        let (eyeL, eyeR) = el.x < er.x ? (el, er) : (er, el)
+        let cheeks = [CGPoint(x: (eyeL.x + ml.x) / 2 - 0.06 * fw, y: (eyeL.y + ml.y) / 2), CGPoint(x: (eyeR.x + mr.x) / 2 + 0.06 * fw, y: (eyeR.y + mr.y) / 2)]
+        let browY = brows.flatMap { $0 }.map(\.y).reduce(0, +) / CGFloat(brows.flatMap { $0 }.count)
+        guard fw > 40 else { return nil }
+        return FaceParts(eyesAndBrows: eyes + brows, jaw: jaw, browY: browY, cheeks: cheeks, faceWidth: fw)
+    }
+
+    /// A 0...1 mask drawn with Core Graphics, in pixels with y from the top.
+    private static func mask(_ w: Int, _ h: Int, _ draw: (CGContext) -> Void) -> [Float] {
+        var g = [UInt8](repeating: 0, count: w * h)
+        g.withUnsafeMutableBytes { buf in
+            guard let ctx = CGContext(data: buf.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w,
+                                      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            ctx.translateBy(x: 0, y: CGFloat(h)); ctx.scaleBy(x: 1, y: -1)
+            ctx.setFillColor(gray: 1, alpha: 1); ctx.setStrokeColor(gray: 1, alpha: 1)
+            draw(ctx)
+        }
+        return g.map { Float($0) / 255 }
     }
 
     /// The largest face as a share of the picture, y from the top.

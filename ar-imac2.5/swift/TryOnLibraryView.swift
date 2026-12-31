@@ -42,9 +42,6 @@ public struct TryOnLibraryView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItem(placement: .primaryAction) {
-                    NavigationLink { TryOnPIDListView(close: { dismiss() }) } label: { Text("Test PIDs") }
-                }
-                ToolbarItem(placement: .primaryAction) {
                     Menu {
                         Button(exporting ? "Preparing…" : "Export everything (zip)") {
                             exporting = true
@@ -204,68 +201,6 @@ struct TryOnShareView: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } } }
         }
         .presentationDetents([.medium])
-    }
-}
-
-/// Our test frames, and a box to open any other PID. Opening goes through the app's own product link
-/// (`lk2://product/<pid>`), which reads the product live from the catalogue.
-@available(iOS 17.0, macOS 14.0, *)
-struct TryOnPIDListView: View {
-    struct Item: Decodable, Identifiable {
-        let pid, brand, type, colour, shape, rim: String
-        var id: String { pid }
-    }
-
-    let close: () -> Void
-    @State private var items: [Item] = []
-    @State private var query = ""
-    @Environment(\.openURL) private var openURL
-
-    private var typed: String? {
-        let q = query.trimmingCharacters(in: .whitespaces)
-        return (4...10).contains(q.count) && q.allSatisfy({ $0.isASCII && $0.isNumber }) ? q : nil
-    }
-    private var shown: [Item] {
-        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        guard !q.isEmpty else { return items }
-        return items.filter { "\($0.pid) \($0.brand) \($0.colour) \($0.shape) \($0.rim) \($0.type)".lowercased().contains(q) }
-    }
-
-    var body: some View {
-        List {
-            if let pid = typed, !items.contains(where: { $0.pid == pid }) {
-                Button("Open PID \(pid)") { go(pid) }
-            }
-            ForEach(["eyeglasses", "sunglasses"], id: \.self) { type in
-                let rows = shown.filter { $0.type == type }
-                if !rows.isEmpty {
-                    Section("\(type.capitalized) · \(rows.count)") {
-                        ForEach(rows) { i in
-                            Button { go(i.pid) } label: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("\(i.brand) · \(i.pid)").font(.body.weight(.medium)).foregroundStyle(.primary)
-                                    Text([i.colour, i.shape, i.rim].filter { !$0.isEmpty }.joined(separator: " · "))
-                                        .font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        .searchable(text: $query, prompt: "PID, brand, colour or shape")
-        .navigationTitle("Test PIDs")
-        .task {
-            guard items.isEmpty, let url = Bundle.main.url(forResource: "tryon_pids", withExtension: "json"),
-                  let d = try? Data(contentsOf: url) else { return }
-            items = (try? JSONDecoder().decode([Item].self, from: d)) ?? []
-        }
-    }
-
-    private func go(_ pid: String) {
-        guard let url = URL(string: "lk2://product/\(pid)") else { return }
-        close()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { openURL(url) }
     }
 }
 
